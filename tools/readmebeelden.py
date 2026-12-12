@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """readmebeelden.py — de beelden voor README.md uit de bestanden die het spel zelf laadt.
 
-Pakt titel.lz en l1.prg..l8.prg uit (dezelfde LZ als lz_uitpak in src/scherm.asm) en tekent ze zoals de C64
-ze toont: multicolor-bitmap, 23 tekenrijen, achtergrond zwart.
+Pakt titel.lz en l1.prg..l12.prg uit (dezelfde LZ als lz_uitpak in src/scherm.asm) en tekent ze zoals de
+C64 ze toont: multicolor-bitmap, 23 tekenrijen, achtergrond zwart. De vierde stroom van elk levelbestand is
+het monster van dat level (twee vormen, multicolor-sprite, 2x vergroot), met de kleuren uit monsterkleur.bin.
 
-    python3 tools/readmebeelden.py      # docs/beelden/titel.png en docs/beelden/levels.png
+    python3 tools/readmebeelden.py      # docs/beelden/titel.png, levels.png en monsters.png
 """
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ RGB = [(0x00, 0x00, 0x00), (0xff, 0xff, 0xff), (0x81, 0x33, 0x38), (0x75, 0xce, 
        (0xb2, 0xb2, 0xb2)]
 
 RIJEN = 23
+AANTAL = 12          # levels (AANTAL_LEVELS in src/kaart.asm)
 
 
 def lz(data, p):
@@ -60,20 +62,48 @@ def beeld(pad):
     return np.repeat(rgb, 2, axis=1)
 
 
+def monster(n):
+    """De twee vormen van het monster van level n naast elkaar, zoals in het spel (48 x 42 beeldpunten elk)."""
+    data = (ROOT / "data" / "lumen" / f"l{n}.prg").read_bytes()
+    p = 2
+    for _ in range(3):
+        _, p = lz(data, p)
+    vormen, _ = lz(data, p)
+    kl = (ROOT / "data" / "lumen" / "monsterkleur.bin").read_bytes()
+    keus = [None, kl[AANTAL + n - 1], kl[n - 1], kl[2 * AANTAL + n - 1]]     # 01 = $d025, 10 = eigen, 11 = $d026
+    rgb = np.zeros((42, 2 * 48 + 8, 3), dtype=np.uint8)
+    for f in range(2):
+        for r in range(21):
+            for k in range(12):
+                c = vormen[f * 64 + r * 3 + k // 4] >> (6 - 2 * (k % 4)) & 3
+                if c:
+                    rgb[2 * r:2 * r + 2, f * 56 + 4 * k:f * 56 + 4 * k + 4] = RGB[keus[c]]
+    return rgb
+
+
 def main():
     uit = ROOT / "docs" / "beelden"
     uit.mkdir(parents=True, exist_ok=True)
     titel = beeld(ROOT / "data" / "lumen" / "titel.lz")
     Image.fromarray(titel).resize((640, 368), Image.NEAREST).save(uit / "titel.png", optimize=True)
     rand, breed, hoog = 8, 320, RIJEN * 8
-    blad = np.full((2 * hoog + 3 * rand, 4 * breed + 5 * rand, 3), 16, dtype=np.uint8)
-    for n in range(8):
+    blad = np.full((3 * hoog + 4 * rand, 4 * breed + 5 * rand, 3), 16, dtype=np.uint8)
+    for n in range(AANTAL):
         y, x = divmod(n, 4)
         b = beeld(ROOT / "data" / "lumen" / f"l{n + 1}.prg")
         blad[rand + y * (hoog + rand):rand + y * (hoog + rand) + hoog,
              rand + x * (breed + rand):rand + x * (breed + rand) + breed] = b
     Image.fromarray(blad).save(uit / "levels.png", optimize=True)
-    print("klaar:", uit / "titel.png", uit / "levels.png")
+    # de monsters: 6 per rij, op zwart zoals in het donker van het speelveld
+    vb, vh = 2 * 48 + 8, 42
+    plaat = np.zeros((2 * vh + 3 * rand, 6 * vb + 7 * rand, 3), dtype=np.uint8)
+    for n in range(AANTAL):
+        y, x = divmod(n, 6)
+        plaat[rand + y * (vh + rand):rand + y * (vh + rand) + vh, rand + x * (vb + rand):rand + x * (vb + rand) + vb] = \
+            monster(n + 1)
+    Image.fromarray(plaat).resize((plaat.shape[1] * 2, plaat.shape[0] * 2), Image.NEAREST).save(
+        uit / "monsters.png", optimize=True)
+    print("klaar:", uit / "titel.png", uit / "levels.png", uit / "monsters.png")
 
 
 if __name__ == "__main__":

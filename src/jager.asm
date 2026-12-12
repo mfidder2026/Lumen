@@ -347,7 +347,8 @@ jkand:  .byte 0, 0, 0
 jtegen: .byte 0, 2, 1, 4, 3
 
 // snelheid per level in zestienden van een cel per beeld (de speler: 8); elke ronde +1, hooguit 8
-jagersnel: .byte 4, 4, 5, 5, 6, 6, 7, 7
+jagersnel: .byte 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8
+.errorif * - jagersnel != AANTAL_LEVELS, "een waarde per level"
 
 // knippert tussen licht en donker, zodat hij op elk stuk beeld te zien is
 jagerkleur: .byte WIT, WIT, GEEL, ORANJE, ROOD, ZWART, ROOD, GEEL

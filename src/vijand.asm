@@ -427,12 +427,13 @@ klaar:  lda rnd
 sprites_init: {
         lda #WIT
         sta $d027                          // speler
-        lda #PAARS
-        sta $d028                          // kern: eigen kleur
-        lda #ROZE
-        sta $d025                          // kern: stekels
-        lda #GEEL
-        sta $d026                          // kern: oog
+        ldx level                          // het monster (de kern) van dit level: tools/maakkunst.py, MONSTERS
+        lda monsterkleur, x
+        sta $d028                          // eigen kleur
+        lda monsterkleur + AANTAL_LEVELS, x
+        sta $d025
+        lda monsterkleur + 2 * AANTAL_LEVELS, x
+        sta $d026
         lda #CYAAN
         sta $d029
         lda #LGROEN
@@ -726,6 +727,11 @@ vstart_dy:  .byte 1, 1, $ff, $ff
 .errorif vstart_xhi - vstart_x != NVIJ - 1, "een beginplaats per vonk"
 
 // moeilijkheid per level (daarbij de jager, src/jager.asm); elke ronde een vonk meer, hooguit NVIJ - 1
-kernsnel:     .byte 4, 4, 5, 5, 6, 6, 7, 7
-aantalvonken: .byte 1, 2, 2, 3, 3, 3, 4, 4
-vonksnel:     .byte 4, 5, 5, 5, 6, 6, 6, 7
+kernsnel:     .byte 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8
+aantalvonken: .byte 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4
+vonksnel:     .byte 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 7, 8
+.errorif aantalvonken - kernsnel != AANTAL_LEVELS || vonksnel - aantalvonken != AANTAL_LEVELS, "een waarde per level"
+.errorif * - vonksnel != AANTAL_LEVELS, "een waarde per level"
+// de kleuren van de monsters: eigen kleur ($d028), $d025, $d026, elk AANTAL_LEVELS bytes
+monsterkleur: .import binary "data/lumen/monsterkleur.bin"
+.errorif * - monsterkleur != 3 * AANTAL_LEVELS, "monsterkleur.bin hoort bij AANTAL_LEVELS"

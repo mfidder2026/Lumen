@@ -7,18 +7,26 @@ Een eigen snij-en-claimspel (Qix-genre) voor de Commodore 64, in 6502-assembly m
 Het veld is donker. Snij een lijn het donker in en kom terug op het licht: het stuk zonder de kern wordt
 licht en daar verschijnt een geschilderd beeld. Bij 75 % licht is het level gehaald. Onderweg: de kern,
 vonken, een jager over de rand, de lont als je stilstaat, en af en toe een prisma als power-up.
-Acht levels, elk met een eigen beeld; de topscore blijft op de diskette staan.
+Twaalf levels, elk met een eigen beeld en een eigen monster; de topscore blijft op de diskette staan.
 
 <p>
   <img src="docs/beelden/spel1.png" width="49%" alt="Level 1: de vuurtoren, 64 % licht">
   <img src="docs/beelden/spel2.png" width="49%" alt="De canyon: een lijn snijdt het donker in, met de kern">
+  <img src="docs/beelden/spel3.png" width="49%" alt="Level 11: de waterval, met de kikker in het donker">
+  <img src="docs/beelden/spel4.png" width="49%" alt="Level 12: de ballonnen, met de onweerswolk">
 </p>
 
-De acht levelbeelden, zoals de C64 ze laat zien als het hele veld licht is:
+De twaalf levelbeelden, zoals de C64 ze laat zien als het hele veld licht is:
 
-![De acht levelbeelden](docs/beelden/levels.png)
+![De twaalf levelbeelden](docs/beelden/levels.png)
 
-Alle beelden zijn voor dit spel gemaakt: eigen 3D-scènes, omgezet naar multicolor-bitmap zoals een
+En de twaalf monsters, elk in twee vormen, in dezelfde volgorde: de kern, een bloemwiek, een kwal, een
+vleermuis, een kever, een ijsster, een vuurgeest, een schotel, een poolgeest, een ridderhelm, een kikker en
+een onweerswolk.
+
+![De twaalf monsters](docs/beelden/monsters.png)
+
+Alle beelden en monsters zijn voor dit spel gemaakt: eigen 3D-scènes, omgezet naar multicolor-bitmap zoals een
 C64-tekenaar werkt (kleurladders, vlakke banden, raster alleen op de overgangen). Zie
 [docs/LUMEN.md](docs/LUMEN.md#de-beelden).
 

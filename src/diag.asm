@@ -45,14 +45,14 @@
 .var dg_len = List()
 .var dg_som = List()
 .var dg_kunst = List()
-.for (var n = 1; n <= 8; n++) {
+.for (var n = 1; n <= AANTAL_LEVELS; n++) {
         .var lv = LoadBinary("data/lumen/l" + n + ".prg")
         .eval dg_len.add(lv.getSize() - 2)
         .eval dg_som.add(bytesom(lv, 2))
         .eval dg_kunst.add(kunstsom(lv, 2))
 }
 
-// meteen na laad_beeld (level 0..7 in `level`): alles meten en de tekst klaarzetten
+// meteen na laad_beeld (level 0..11 in `level`): alles meten en de tekst klaarzetten
 diag_meet: {
         lda laadfout
         ora #$30
@@ -173,9 +173,9 @@ dg_lo:    .byte 0
 dg_hi:    .byte 0
 //                 01234567890123
 dg_tekst: .text   "E0S0B0 T?L?K?0"
-dg_lenlo: .fill 8, <dg_len.get(i)
-dg_lenhi: .fill 8, >dg_len.get(i)
-dg_somlo: .fill 8, <dg_som.get(i)
-dg_somhi: .fill 8, >dg_som.get(i)
-dg_kunstlo: .fill 8, <dg_kunst.get(i)
-dg_kunsthi: .fill 8, >dg_kunst.get(i)
+dg_lenlo: .fill AANTAL_LEVELS, <dg_len.get(i)
+dg_lenhi: .fill AANTAL_LEVELS, >dg_len.get(i)
+dg_somlo: .fill AANTAL_LEVELS, <dg_som.get(i)
+dg_somhi: .fill AANTAL_LEVELS, >dg_som.get(i)
+dg_kunstlo: .fill AANTAL_LEVELS, <dg_kunst.get(i)
+dg_kunsthi: .fill AANTAL_LEVELS, >dg_kunst.get(i)

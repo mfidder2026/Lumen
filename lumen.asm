@@ -23,14 +23,18 @@
 // programma even snel met 12 als met 10 (gemeten: 42 s C64-tijd vanaf autostart).
 .disk [filename="build/lumen.d64", name="LUMEN", id="26"] {
         [name="LUMEN", type="prg", interleave=12, segments="Default"],
-        [name="L1", type="prg", interleave=12, prgFiles="data/lumen/l1.prg"],
-        [name="L2", type="prg", interleave=12, prgFiles="data/lumen/l2.prg"],
-        [name="L3", type="prg", interleave=12, prgFiles="data/lumen/l3.prg"],
-        [name="L4", type="prg", interleave=12, prgFiles="data/lumen/l4.prg"],
-        [name="L5", type="prg", interleave=12, prgFiles="data/lumen/l5.prg"],
-        [name="L6", type="prg", interleave=12, prgFiles="data/lumen/l6.prg"],
-        [name="L7", type="prg", interleave=12, prgFiles="data/lumen/l7.prg"],
-        [name="L8", type="prg", interleave=12, prgFiles="data/lumen/l8.prg"],
+        [name="LA", type="prg", interleave=12, prgFiles="data/lumen/l1.prg"],
+        [name="LB", type="prg", interleave=12, prgFiles="data/lumen/l2.prg"],
+        [name="LC", type="prg", interleave=12, prgFiles="data/lumen/l3.prg"],
+        [name="LD", type="prg", interleave=12, prgFiles="data/lumen/l4.prg"],
+        [name="LE", type="prg", interleave=12, prgFiles="data/lumen/l5.prg"],
+        [name="LF", type="prg", interleave=12, prgFiles="data/lumen/l6.prg"],
+        [name="LG", type="prg", interleave=12, prgFiles="data/lumen/l7.prg"],
+        [name="LH", type="prg", interleave=12, prgFiles="data/lumen/l8.prg"],
+        [name="LI", type="prg", interleave=12, prgFiles="data/lumen/l9.prg"],
+        [name="LJ", type="prg", interleave=12, prgFiles="data/lumen/l10.prg"],
+        [name="LK", type="prg", interleave=12, prgFiles="data/lumen/l11.prg"],
+        [name="LL", type="prg", interleave=12, prgFiles="data/lumen/l12.prg"],
 }
 
 BasicUpstart2(start)

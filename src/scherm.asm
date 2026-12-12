@@ -67,16 +67,22 @@ dst_door:
         jmp lus
 }
 
-// A = beeldnummer: 0 = titel (in het programma), 1..8 = level (bestand L1..L8 van de schijf; lukt dat niet,
-// dan het titelbeeld). Drie LZ-stromen achter elkaar: bitmap -> KUNST, kleuren -> SCHERM rij 0-22,
-// kleur-RAM -> KLEURKOPIE (kleur_init zet die in het kleur-RAM).
+// A = beeldnummer: 0 = titel (in het programma), 1..12 = level (bestand LA..LL van de schijf; lukt dat
+// niet, dan het titelbeeld). Drie LZ-stromen achter elkaar: bitmap -> KUNST, kleuren -> SCHERM rij 0-22,
+// kleur-RAM -> KLEURKOPIE (kleur_init zet die in het kleur-RAM). Een levelbestand heeft er een vierde
+// achter: het monster van dat level, de twee vormen van de kern (sprites_init zet zijn kleuren). Bij het
+// titelbeeld na een laadfout blijft het monster van het vorige level staan.
 laad_beeld: {
         cmp #0
         beq titelbeeld
         jsr laad_schijf
+        bcs titelbeeld
         lda #<LAADBUF
         ldx #>LAADBUF
-        bcc uitpak
+        jsr uitpak
+        lda #<[SPRBLOK + 64]               // = PTR_KERN
+        ldx #>[SPRBLOK + 64]
+        jmp stroom
 titelbeeld:
         lda #<titeldata
         ldx #>titeldata

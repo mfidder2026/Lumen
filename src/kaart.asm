@@ -64,7 +64,7 @@
 .const HUDLIJNEN = 15                    // kleurwissels in de HUD (zie hudlijn in lumen.asm)
 .const SPELERTEMPO = 2                   // beelden per stap
 .const LONTSTART = 25                    // stilstand (in stappen van 2 beelden) voor de lont gaat branden
-.const AANTAL_LEVELS = 8
+.const AANTAL_LEVELS = 12
 .const NVIJ      = 5                     // 0 = de kern, 1..4 = vonken (sprite 6 = de jager)
 
 // het prisma (src/prisma.asm), in beelden

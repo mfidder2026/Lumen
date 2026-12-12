@@ -37,7 +37,8 @@
 .const D_BEZIG = %00001000                 // CLK laag
 .const D_KLAAR = %00000010                 // DATA laag
 .const MERK1 = $4c                         // merkteken aan het eind van de drivecode ("LU")
-.const D_TABLEN = 18                       // tabel: spoor/sector van L1..L8 en van LUMEN HI
+.const D_TABLEN = 2 * AANTAL_LEVELS + 2     // tabel: spoor/sector van LA..LL en van LUMEN HI
+.const D_HIPLEK = 2 * AANTAL_LEVELS         // LUMEN HI in de tabel (alsof het bestand "LM" heette)
 // de variabelen van de drivecode staan in buffer 1 ($0400): die heeft de DOS niet nodig zolang onze code
 // loopt, en ze hoeven niet te blijven staan tot de volgende keer. Zo blijft er in $0500-$06ff ruimte.
 .label d_tabel  = $0400                    // D_TABLEN bytes
@@ -51,12 +52,30 @@
         .return v
 }
 
-// A = level 1..8: bestand "L1".."L8" naar LAADBUF. C = 1: mislukt.
+// A = level 1..12: bestand "LA".."LL" naar LAADBUF. C = 1: mislukt.
 laad_schijf: {
         clc
-        adc #$30                           // PETSCII '1'..'8'
+        adc #$40                           // PETSCII 'A'..'L'
         sta naam + 1
-        sta meldcijfer                     // het cijfer in "LEVEL n"
+        lda levelbcd                       // het nummer in "LEVEL nn": zoals in de HUD (ronde 2 = 13..24)
+        lsr
+        lsr
+        lsr
+        lsr
+        beq eencijfer
+        ora #$30
+        sta meldcijfer
+        lda levelbcd
+        and #$0f
+        ora #$30
+        bne cijfers
+eencijfer:
+        lda levelbcd
+        ora #$30
+        sta meldcijfer
+        lda #$20                           // spatie
+cijfers:
+        sta meldcijfer + 1
         ldx #<meldtekst
         ldy #>meldtekst
         jsr schijf_begin
@@ -83,7 +102,7 @@ klaar:  sta laadfout
         lsr                                // bit 0 -> C
         rts
 }
-naam:   .byte $4c, $31                     // "L1" in PETSCII
+naam:   .byte $4c, $41                     // "LA" in PETSCII
 drive:  .byte 8
 
 // Voor de KERNAL (laden of de topscore bewaren): muziek, raster-IRQ en sprites uit, het hele scherm
@@ -145,7 +164,7 @@ apparaat:
 }
 
 // Bij het opstarten (beeld en interrupts uit): de drivecode alvast naar de 1541 en de tabel met spoor en
-// sector van L1..L8 ophalen, terwijl de motor van het laden van LUMEN nog draait. Level 1 laadt dan net
+// sector van LA..LL ophalen, terwijl de motor van het laden van LUMEN nog draait. Level 1 laadt dan net
 // zo snel als de rest. Lukt het niet, dan probeert laad_schijf het gewoon opnieuw (of de KERNAL).
 schijf_voorbereiden: {
         lda #0                             // cijfer 0: alleen de tabel, geen bestand
@@ -169,7 +188,7 @@ schijf_voorbereiden: {
 // Verwacht $01 = $36 en laat het zo achter.
 //
 // De eerste keer gaat de hele drivecode naar de 1541 en zoekt die het bestand in de directory; hij stuurt
-// dan ook spoor en sector van L1..L8 mee (ts_tabel). Daarna blijft de code in de 1541 staan: het spel
+// dan ook spoor en sector van LA..LL mee (ts_tabel). Daarna blijft de code in de 1541 staan: het spel
 // kijkt met M-R of het merkteken er nog is en stuurt alleen het cijfer, spoor en sector (3 bytes). De
 // 1541 slaat dan de directory over: geen reis van de kop naar spoor 18 en terug.
 snel_laden: {
@@ -194,7 +213,7 @@ proberen:
         ldx #0
         ldy #0
         sec
-        sbc #$31
+        sbc #$41
         bcc param
         asl
         tax
@@ -261,7 +280,7 @@ nietmeten:
         beq tabel
         lda #2                             // de drivecode is al gestopt: de KERNAL mag het proberen
         jmp terug
-tabel:  ldy #0                             // spoor en sector van L1..L8 en LUMEN HI (0 = niet op de schijf)
+tabel:  ldy #0                             // spoor en sector van LA..LL en LUMEN HI (0 = niet op de schijf)
 tbyte:  jsr ontvang
         sta ts_tabel, y
         iny
@@ -357,7 +376,7 @@ slecht:   .byte 0                          // sectoren waarvan de controlebyte n
 somdrive: .byte 0
 ddbewaar: .byte 0
 drive_bekend: .byte 0                      // 1 = onze drivecode staat nog in de 1541
-ts_tabel: .fill D_TABLEN, 0                // spoor, sector van L1..L8 en LUMEN HI ("9"); 0 = niet op de schijf
+ts_tabel: .fill D_TABLEN, 0                // spoor, sector van LA..LL en LUMEN HI (plek 13); 0 = niet op de schijf
 
 // meten (bouwen met -define METING): TOD-seconden en -tienden op vijf momenten van snel_laden;
 // tools/speeltest.py --scenario alle laat ze zien
@@ -817,8 +836,8 @@ d_vrij: lda $00                            // (alleen de controller-IRQ loopt, A
         bne d_zoek
         jmp d_heeft                        // de eerste sector staat al in de buffer
 
-// de hele directory doorlopen: spoor/sector van elk bestand "L1".."L8" in d_tabel, en van "LUMEN HI"
-// (de topscore) erachter, als negende
+// de hele directory doorlopen: spoor/sector van elk bestand "LA".."LL" in d_tabel, en van "LUMEN HI"
+// (de topscore) erachter, als dertiende
 d_zoek: ldx #D_TABLEN - 1
         lda #0
 d_wis:  sta d_tabel, x
@@ -841,10 +860,10 @@ d_item: lda $0302, x                       // bestandstype 0 = leeg
         lda $0307, x                       // de naam is twee tekens lang
         cmp #$a0
         bne d_hi
-        lda $0306, x                       // "1".."8" -> 0..7
+        lda $0306, x                       // "A".."L" -> 0..11
         sec
-        sbc #$31
-        cmp #8
+        sbc #$41
+        cmp #AANTAL_LEVELS
         bcs d_verder
         asl
         tay
@@ -864,9 +883,9 @@ d_hn:   lda $0306, x
         cpy #8
         bne d_hn
         lda $0303 - 8, x
-        sta d_tabel + 16
+        sta d_tabel + D_HIPLEK
         lda $0304 - 8, x
-        sta d_tabel + 17
+        sta d_tabel + D_HIPLEK + 1
 d_hnee: pla
         tax
 d_verder:
@@ -900,7 +919,7 @@ d_tab:  lda d_tabel, x
         jmp d_eind
 d_eigen:
         sec
-        sbc #$31
+        sbc #$41
         asl
         tax
         lda d_tabel, x
@@ -1039,7 +1058,7 @@ d_w4:   bit $1800
 
 d_paara:  .fill 16, paar(i & 3) | %00010000
 d_paarb:  .fill 16, paar((i >> 2) & 3)
-d_cijfer: .byte $31                        // parameters van de C64 (M-W, drie bytes achter elkaar):
+d_cijfer: .byte $41                        // parameters van de C64 (M-W, drie bytes achter elkaar):
 d_spoor:  .byte 0                          //   het levelcijfer en spoor/sector van het bestand
 d_sec:    .byte 0                          //   (spoor 0 = onbekend: zoek in de directory)
 d_merk:   .byte MERK1, MERK2               // M-R kijkt hiernaar: staat de code er nog?
@@ -1049,7 +1068,7 @@ d_eindcode:
 }
 .errorif d_spoor != d_cijfer + 1 || d_sec != d_cijfer + 2, "drive_param stuurt d_cijfer..d_sec in één keer"
 // de snellader controleert het laadadres van de levelbestanden en slaat het daarna over
-.for (var n = 1; n <= 8; n++) {
+.for (var n = 1; n <= AANTAL_LEVELS; n++) {
         .var lv = LoadBinary("data/lumen/l" + n + ".prg")
         .errorif [lv.uget(0) | [lv.uget(1) << 8]] != LAADBUF, "L" + n + " heeft niet LAADBUF als laadadres"
 }
@@ -1206,9 +1225,9 @@ wis:    sta BITMAP + 23 * 320, x
 }
 
 meldtekst: .text "LOADING LEVEL "
-meldcijfer: .text "1"
+meldcijfer: .text "1 "                     // twee tekens: "7 " of "12"
 meldeind:  .byte $ff
-hitekst:   .text "SAVING HI-SCORE"
+hitekst:   .text "SAVING HI-SCORE "
            .byte $ff
 .errorif * - hitekst != meldeind + 1 - meldtekst, "de meldingen zijn even lang (MELDKOL)"
 hudbewaar: .fill 80, 0
@@ -1216,13 +1235,13 @@ hudbewaar: .fill 80, 0
 // ---- de topscore op de schijf ------------------------------------------------------------------
 // Het bestand "LUMEN HI" (PRG, laadadres $5000) is 6 bytes: "LH", de topscore (3 bytes BCD, laag eerst)
 // en een controlebyte. Op een nieuwe schijf staat het er niet: dan is de topscore 0.
-// Met de snellader: de drivecode vindt het bij het opstarten in de directory (plek 9 van ts_tabel), het
+// Met de snellader: de drivecode vindt het bij het opstarten in de directory (plek 13 van ts_tabel), het
 // spel leest het als "bestand 9" en bewaart door die ene sector ter plekke te overschrijven. Zonder
 // snellader (geen 1541, virtuele drive): lezen en bewaren met de KERNAL.
 .const HIMERK1 = $4c                       // "LH" in PETSCII
 .const HIMERK2 = $48
 .const HILEN   = 6                         // zonder het laadadres
-.const HIPLEK  = 2 * 8                     // LUMEN HI in ts_tabel
+.const HIPLEK  = D_HIPLEK                  // LUMEN HI in ts_tabel
 
 // Bij het opstarten, na schijf_voorbereiden (interrupts uit, $01 = $35): de topscore van de schijf.
 hi_laden: {
@@ -1235,7 +1254,7 @@ hi_laden: {
         beq kernal
         lda ts_tabel + HIPLEK
         beq klaar                          // geen LUMEN HI in de directory: topscore 0
-        lda #$39                           // "9": plek 9 van de tabel
+        lda #$41 + AANTAL_LEVELS           // "M": de plek na LL in de tabel
         sta naam + 1
         jsr snel_laden
         cmp #0

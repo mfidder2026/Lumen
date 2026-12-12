@@ -910,6 +910,460 @@ def planeet():
 
 
 
+# ================================================================ 9. noorderlicht boven een bevroren fjord
+class Noorderlicht(Wereld):
+    zon = norm(v3(0.45, 0.5, -0.55))                  # het maanlicht, van achter de kijker
+    zonkleur = lin((150, 210, 200)) * 1.7
+    hemelamb = lin((60, 100, 140)) * 0.55
+    mist = lin((30, 55, 80))
+    mist_dicht = 0.0035
+    tmax = 320.0
+    ontspan = 0.6
+    IJS, BERG, BOOM, HUT, DAK, RAAM = range(1, 7)
+
+    def __init__(self):
+        rng = np.random.default_rng(19)
+        self.dennen = [(rng.uniform(-34, -10), rng.uniform(18, 40)) for _ in range(14)] + \
+                      [(rng.uniform(11, 34), rng.uniform(20, 42)) for _ in range(12)]
+
+    def hoogte(self, x, z):
+        berg = smooth(45, 90, z) * (ribbel(x * 0.016 + 3.0, z * 0.016, 5, 12) * 52 - 8)
+        flank = smooth(5, 20, np.abs(x) - 6 - z * 0.15) * (2.5 + 7 * fbm(x * 0.05, z * 0.05, 3, 13))
+        return np.maximum(berg, flank) - 0.5
+
+    def sdf(self, p):
+        s = Scene()
+        s.start(len(p))
+        s.voeg(p[:, 1], self.IJS)
+        s.voeg(terrein_sdf(p, self.hoogte(p[:, 0], p[:, 2]), 0.45), self.BERG)
+        for dx, dz in self.dennen:
+            hb = self.hoogte(np.array([dx]), np.array([dz]))[0]
+            if hb < -0.3:
+                continue
+            c = v3(dx, hb, dz)
+            d = sd_kegelstomp(p, c + v3(0, 1.4, 0), 1.25, 0.35, 1.4)
+            d = np.minimum(d, sd_kegelstomp(p, c + v3(0, 3.1, 0), 0.9, 0.05, 1.2))
+            s.voeg(d, self.BOOM)
+        h = v3(-9.0, self.hoogte(np.array([-9.0]), np.array([16.0]))[0] + 0.9, 16.0)
+        s.voeg(sd_doos(p, h, [1.7, 0.9, 1.3], 0.05), self.HUT)
+        q = draai_z(p, h + v3(0, 0.9, 0), np.pi / 4)
+        s.voeg(np.maximum(sd_doos(q, h + v3(0, 0.9, 0), [1.35, 1.35, 1.5]), -(p[:, 1] - h[1] - 0.8)), self.DAK)
+        s.voeg(sd_doos(p, h + v3(0.55, 0.05, -1.3), [0.32, 0.3, 0.06]), self.RAAM)
+        s.voeg(sd_doos(p, h + v3(-0.75, 0.05, -1.3), [0.32, 0.3, 0.06]), self.RAAM)
+        return s.d, s.m
+
+    def materiaal(self, m, p, n, rd):
+        alb, emi, glans, spiegel = lege(len(p))
+        w = m == self.IJS
+        if w.any():
+            n[w] = water_normaal(p[w], 1.5, 0.02)
+            alb[w] = lin((70, 95, 120))
+            spiegel[w] = 0.7
+        b = m == self.BERG
+        if b.any():
+            ruw = fbm(p[b, 0] * 0.4, p[b, 2] * 0.4 + p[b, 1] * 0.3, 4, 15)
+            rots = kleurmap(ruw, [(0.2, (40, 45, 60)), (0.8, (90, 95, 110))])
+            sneeuw = smooth(0.3, 0.6, n[b, 1] + ruw * 0.3)
+            alb[b] = mix(rots, lin((225, 235, 250)), sneeuw)
+        d = m == self.BOOM
+        if d.any():
+            sneeuw = smooth(0.55, 0.85, n[d, 1])
+            alb[d] = mix(lin((20, 55, 40)), lin((200, 215, 235)), sneeuw * 0.8)
+        for mm, kleur in ((self.HUT, (110, 65, 40)), (self.DAK, (215, 225, 240))):
+            k = m == mm
+            if k.any():
+                alb[k] = lin(kleur)
+        r = m == self.RAAM
+        if r.any():
+            emi[r] = lin((255, 200, 90)) * 2.5
+        return alb, emi, glans, spiegel, n
+
+    def poollicht(self, rd):
+        """gordijnen van licht: groen onderaan, cyaan in het midden, paars aan de bovenrand"""
+        y = vlak(rd)
+        u = np.arctan2(rd[:, 0], rd[:, 2])
+        uit = np.zeros((len(rd), 3))
+        for midden, golf, fase, sterk in ((0.30, 0.07, 0.0, 1.0), (0.48, 0.05, 2.1, 0.7)):
+            rand = midden + golf * np.sin(u * 3.2 + fase) + 0.03 * np.sin(u * 9.0 + fase * 2)
+            hoog = y - rand
+            onder = np.exp(-np.maximum(-hoog, 0) / 0.015)          # scherpe onderrand
+            boven = np.exp(-np.maximum(hoog, 0) / 0.11)             # zacht uitlopend naar boven
+            streep = 0.55 + 0.45 * fbm(u * 26.0 + fase, np.zeros(len(rd)) + fase, 3, 21)
+            a = onder * boven * streep * sterk
+            kleur = kleurmap(np.clip(hoog / 0.22, 0, 1), [(0.0, (120, 255, 150)), (0.35, (80, 230, 200)),
+                                                           (0.7, (110, 120, 230)), (1.0, (170, 80, 200))])
+            uit = uit + kleur * a[:, None]
+        return uit * smooth(0.02, 0.12, y)[:, None]
+
+    def hemel(self, rd):
+        y = vlak(rd)
+        c = kleurmap(y * 1.8, [(0.0, (25, 45, 70)), (0.3, (12, 22, 50)), (1.0, (5, 8, 30))])
+        return c + self.poollicht(rd) * 1.3
+
+    def mistkleur(self, rd):
+        return self.mist[None].repeat(len(rd), 0)
+
+
+def noorderlicht():
+    k = Noorderlicht()
+    img, rd = k.render(W, H, v3(0.0, 2.0, 0.0), v3(0.0, 9.0, 50.0), 64)
+    vast = sterpunten(img, rd, k.mat_kaart.reshape(H, W), 0.993, seed=23)
+    omzet = dict(ladders=["nachtblauw", "groen", "paars"],
+                 per_mat={k.BERG: "grijs", k.BOOM: "bos", k.HUT: "aarde", k.DAK: "ijs",
+                          k.RAAM: "vuur", k.IJS: ["nachtblauw", "groen", "ijs"]},
+                 gamma=1.0, punten=24, punt_mat=[k.RAAM], vast=vast,
+                 zacht_per={k.IJS: dict(zacht=5, ry=0, keer=2, sigma=0.6)}, patroon_per={k.IJS: "lijn"},
+                 silhouet=[k.BOOM, k.HUT, k.DAK], silhouet_sprong=0.4)
+    return img, k.mat_kaart.reshape(H, W), dict(omzet, diepte=k.diepte_kaart)
+
+
+# ================================================================ 10. burcht op een heuvel bij zonsondergang
+class Kasteel(Wereld):
+    zon = norm(v3(-0.75, 0.32, -0.15))
+    zonkleur = lin((255, 190, 120)) * 2.5
+    hemelamb = lin((130, 100, 170)) * 0.55
+    mist = lin((220, 160, 150))
+    mist_dicht = 0.005
+    tmax = 300.0
+    ontspan = 0.65
+    LAND, MUUR, DAK, BOOM, STAM, WATER, RAAM = range(1, 8)
+    BURCHT = (5.0, 0.0, 34.0)
+
+    def __init__(self):
+        rng = np.random.default_rng(31)
+        self.bomen = [(rng.uniform(-26, -6), rng.uniform(10, 26), rng.uniform(1.1, 1.8)) for _ in range(11)] + \
+                     [(rng.uniform(14, 30), rng.uniform(12, 28), rng.uniform(1.1, 1.7)) for _ in range(8)]
+
+    def hoogte(self, x, z):
+        bx, _, bz = self.BURCHT
+        heuvel = 7.5 * np.exp(-((x - bx) ** 2 + ((z - bz) * 0.8) ** 2) / 150.0)
+        golf = 2.2 * fbm(x * 0.05, z * 0.05, 3, 33) - 0.4
+        rivier = smooth(4.0, 1.0, np.abs(x + 3.0 + 6 * np.sin(z * 0.09))) * smooth(30, 18, z)
+        return heuvel + golf - 2.2 * rivier
+
+    def sdf(self, p):
+        s = Scene()
+        s.start(len(p))
+        s.voeg(p[:, 1] + 0.3, self.WATER)
+        s.voeg(terrein_sdf(p, self.hoogte(p[:, 0], p[:, 2]), 0.5), self.LAND)
+        bx, _, bz = self.BURCHT
+        top = 7.5 + 2.2 * fbm(np.array([bx * 0.05]), np.array([bz * 0.05]), 3, 33)[0] - 0.4 - 0.4
+        c = v3(bx, top, bz)
+        # muren rond een binnenplaats, met kantelen
+        muur = np.minimum(sd_doos(p, c + v3(0, 1.3, -2.6), [3.0, 1.3, 0.35]), sd_doos(p, c + v3(-2.8, 1.3, 0), [0.35, 1.3, 2.6]))
+        muur = np.minimum(muur, sd_doos(p, c + v3(2.8, 1.3, 0), [0.35, 1.3, 2.6]))
+        kant = np.abs(((p[:, 0] - c[0]) * 2.2) % 2.0 - 1.0) - 0.5
+        muur = np.minimum(muur, np.maximum(sd_doos(p, c + v3(0, 2.8, -2.6), [3.0, 0.25, 0.35]), kant))
+        # de donjon en vier ronde torens
+        muur = np.minimum(muur, sd_doos(p, c + v3(0.4, 2.6, 0.6), [1.3, 2.6, 1.3], 0.05))
+        for tx, tz in ((-2.8, -2.6), (2.8, -2.6), (-2.8, 2.4), (2.8, 2.4)):
+            muur = np.minimum(muur, sd_cilinder(p, c + v3(tx, 1.9, tz), 0.75, 1.9))
+        s.voeg(muur, self.MUUR)
+        dak = sd_kegelstomp(p, c + v3(0.4, 6.0, 0.6), 1.6, 0.05, 0.85)
+        for tx, tz in ((-2.8, -2.6), (2.8, -2.6), (-2.8, 2.4), (2.8, 2.4)):
+            dak = np.minimum(dak, sd_kegelstomp(p, c + v3(tx, 4.5, tz), 0.95, 0.04, 0.75))
+        s.voeg(dak, self.DAK)
+        for wx in (-0.4, 1.2):
+            s.voeg(sd_doos(p, c + v3(wx, 3.4, -0.72), [0.16, 0.3, 0.05]), self.RAAM)
+        for x0, z0, r in self.bomen:
+            hb = self.hoogte(np.array([x0]), np.array([z0]))[0]
+            if hb < -0.2:
+                continue
+            kruin = sd_bol(p, v3(x0, hb + 1.5 + r, z0), r) + (fbm(p[:, 0] * 1.4, p[:, 1] * 1.4 + p[:, 2], 3, 34) - 0.5) * 0.6
+            s.voeg(kruin, self.BOOM)
+            s.voeg(sd_cilinder(p, v3(x0, hb + 0.9, z0), 0.2, 1.0), self.STAM)
+        return s.d, s.m
+
+    def materiaal(self, m, p, n, rd):
+        alb, emi, glans, spiegel = lege(len(p))
+        w = m == self.WATER
+        if w.any():
+            n[w] = water_normaal(p[w], 1.5, 0.03)
+            alb[w] = lin((40, 50, 90))
+            spiegel[w] = 0.8
+        l = m == self.LAND
+        if l.any():
+            g = fbm(p[l, 0] * 0.3, p[l, 2] * 0.3, 3, 35)
+            alb[l] = kleurmap(g, [(0.2, (50, 120, 35)), (0.6, (90, 150, 45)), (0.9, (175, 150, 60))])
+        mu = m == self.MUUR
+        if mu.any():
+            steen = fbm(p[mu, 0] * 2.0, p[mu, 1] * 2.0 + p[mu, 2] * 2.0, 3, 36)
+            alb[mu] = kleurmap(steen, [(0.2, (150, 140, 130)), (0.8, (205, 195, 180))])
+        d = m == self.DAK
+        if d.any():
+            alb[d] = lin((70, 60, 130))
+        b = m == self.BOOM
+        if b.any():
+            t = fbm(p[b, 0] * 0.15 + 4, p[b, 2] * 0.15, 2, 37)
+            alb[b] = kleurmap(t, [(0.25, (180, 60, 20)), (0.55, (220, 120, 30)), (0.8, (225, 190, 60))])
+        st = m == self.STAM
+        if st.any():
+            alb[st] = lin((70, 45, 30))
+        r = m == self.RAAM
+        if r.any():
+            emi[r] = lin((255, 210, 120)) * 1.8
+        return alb, emi, glans, spiegel, n
+
+    def hemel(self, rd):
+        y = vlak(rd)
+        c = kleurmap(y * 2.2, [(0.0, (255, 200, 130)), (0.12, (245, 140, 90)), (0.3, (200, 90, 120)),
+                                (0.6, (110, 70, 160)), (1.0, (40, 40, 130))])
+        z = np.clip(dot(rd, self.zon), 0, 1)
+        c = c + lin((255, 220, 150)) * (z ** 60 * 1.5 + z ** 600 * 3.0)[:, None]
+        dek, rand = wolken(rd, seed=38, dicht=0.5, schaal=0.45)
+        wk = mix(lin((130, 70, 120)), lin((255, 180, 110)), np.clip(rand * 1.3 + z ** 6, 0, 1))
+        return mix(c, wk, dek * 0.9)
+
+    def mistkleur(self, rd):
+        return self.mist[None].repeat(len(rd), 0)
+
+
+def kasteel():
+    k = Kasteel()
+    img, rd = k.render(W, H, v3(-2.0, 6.5, 2.0), v3(4.0, 7.5, 34.0), 58)
+    GRAS = 20
+    mat = splits_groen(img, k.mat_kaart.reshape(H, W), k.LAND, GRAS)
+    omzet = dict(ladders=["avond", "warm", "violet"],
+                 per_mat={k.LAND: ["woestijn", "warm"], GRAS: "gras", k.MUUR: ["grijs", "warm"], k.DAK: "paars",
+                          k.BOOM: ["vuur", "warm"], k.STAM: "aarde", k.RAAM: "vuur", k.WATER: ["avond", "violet"]},
+                 zacht_per={k.WATER: dict(zacht=5, ry=0, keer=2, sigma=0.6)}, patroon_per={k.WATER: "lijn"},
+                 punten=22, punt_mat=[k.RAAM],
+                 silhouet=[k.MUUR, k.DAK, k.BOOM], silhouet_sprong=0.35)
+    return img, mat, dict(omzet, diepte=k.diepte_kaart)
+
+
+# ================================================================ 11. waterval in de jungle, met een tempeltrap
+class Waterval(Wereld):
+    zon = norm(v3(0.55, 0.7, -0.45))
+    zonkleur = lin((255, 245, 220)) * 2.2
+    hemelamb = lin((120, 170, 220)) * 0.7
+    mist = lin((200, 230, 225))
+    mist_dicht = 0.004
+    tmax = 260.0
+    ontspan = 0.6
+    WATER, ROTS, VAL, BLAD, TEMPEL, SCHUIM = range(1, 7)
+
+    def __init__(self):
+        rng = np.random.default_rng(44)
+        self.struiken = [(rng.uniform(-24, -7), rng.uniform(8, 30), rng.uniform(1.0, 2.2)) for _ in range(16)] + \
+                        [(rng.uniform(7, 26), rng.uniform(8, 30), rng.uniform(1.0, 2.2)) for _ in range(14)] + \
+                        [(rng.uniform(-14, 14), rng.uniform(33, 40), rng.uniform(1.5, 2.5)) for _ in range(10)]
+
+    def wand(self, p):
+        """de rotswand achter de poel: aan de zijkant hoog, in het midden een lage kerf waar het water over valt"""
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        ruw = (fbm(x * 0.25, y * 0.25, 4, 45) - 0.5) * 1.4
+        laag = 0.35 * np.sin(y * 1.3 + fbm(x * 0.1, y * 0.1, 2, 46) * 3.0)          # gesteentelagen
+        voor = (30.0 - 8.0 * smooth(4, 18, np.abs(x - 2.0)) - z) + ruw + laag
+        top = 9.0 + 6.0 * smooth(2.5, 14.0, np.abs(x - 2.0)) + 2.0 * fbm(x * 0.12, z * 0.1, 3, 47)
+        return np.maximum(voor * 0.7, y - top)
+
+    def sdf(self, p):
+        s = Scene()
+        s.start(len(p))
+        s.voeg(p[:, 1], self.WATER)
+        s.voeg(self.wand(p), self.ROTS)
+        # oever links en rechts
+        oever = terrein_sdf(p, smooth(8, 16, np.abs(p[:, 0] - 2.0)) * (2.5 + 2 * fbm(p[:, 0] * 0.1, p[:, 2] * 0.1, 3, 48)) - 0.3, 0.5)
+        s.voeg(oever, self.ROTS)
+        # het vallende water: een plaat voor de kerf, van de rand tot in de poel
+        val = sd_doos(p, v3(2.0, 4.6, 28.9), [1.7, 4.6, 0.3], 0.2)
+        s.voeg(val, self.VAL)
+        s.voeg(sd_ellipsoide(p, v3(2.0, 0.0, 28.0), np.array([4.0, 0.8, 2.0])), self.SCHUIM)
+        # tempeltrap links: vier treden
+        t = v3(-13.0, 0.0, 24.0)
+        tempel = np.full(len(p), 1e9)
+        for i in range(4):
+            br = 4.2 - i * 0.9
+            tempel = np.minimum(tempel, sd_doos(p, t + v3(0, 1.0 + i * 1.6, 0), [br, 0.8, br], 0.05))
+        tempel = np.minimum(tempel, sd_doos(p, t + v3(0, 7.9, 0), [0.9, 0.9, 0.9], 0.05))
+        s.voeg(tempel, self.TEMPEL)
+        for x0, z0, r in self.struiken:
+            hb = smooth(8, 16, abs(x0 - 2.0)) * 3.0
+            if 18 < z0 < 31 and abs(x0 - 2.0) < 9:
+                continue
+            d = sd_bol(p, v3(x0, hb + r * 0.6, z0), r) + (fbm(p[:, 0] * 1.6, p[:, 1] * 1.6 + p[:, 2], 3, 49) - 0.5) * 0.7
+            s.voeg(d, self.BLAD)
+        return s.d, s.m
+
+    def materiaal(self, m, p, n, rd):
+        alb, emi, glans, spiegel = lege(len(p))
+        w = m == self.WATER
+        if w.any():
+            n[w] = water_normaal(p[w], 1.2, 0.05)
+            alb[w] = lin((20, 90, 90))
+            spiegel[w] = 0.6
+        r = m == self.ROTS
+        if r.any():
+            g = fbm(p[r, 0] * 0.6, p[r, 1] * 0.6 + p[r, 2] * 0.3, 3, 50)
+            rots = kleurmap(g, [(0.2, (85, 80, 80)), (0.8, (125, 120, 115))])
+            mos = smooth(0.45, 0.8, n[r, 1] + g * 0.3)
+            alb[r] = mix(rots, lin((60, 120, 40)), mos)
+        v = m == self.VAL
+        if v.any():
+            streep = fbm(p[v, 0] * 3.0, p[v, 1] * 0.25, 3, 51)
+            alb[v] = mix(lin((120, 200, 220)), lin((245, 255, 255)), smooth(0.35, 0.7, streep))
+            emi[v] = lin((60, 90, 100)) * 0.5
+        sc = m == self.SCHUIM
+        if sc.any():
+            alb[sc] = lin((235, 245, 245))
+        b = m == self.BLAD
+        if b.any():
+            t = fbm(p[b, 0] * 0.2, p[b, 2] * 0.2, 2, 52)
+            alb[b] = kleurmap(t, [(0.2, (30, 90, 30)), (0.7, (70, 150, 40)), (1.0, (140, 190, 60))])
+        te = m == self.TEMPEL
+        if te.any():
+            g = fbm(p[te, 0] * 1.2, p[te, 1] * 1.2 + p[te, 2], 3, 53)
+            steen = kleurmap(g, [(0.2, (150, 130, 95)), (0.8, (200, 180, 140))])
+            alb[te] = mix(steen, lin((80, 130, 50)), smooth(0.6, 0.85, g) * 0.8)
+        return alb, emi, glans, spiegel, n
+
+    def hemel(self, rd):
+        y = vlak(rd)
+        c = kleurmap(y * 2.0, [(0.0, (220, 240, 245)), (0.2, (140, 200, 240)), (1.0, (50, 110, 210))])
+        dek, rand = wolken(rd, seed=54, dicht=0.55, schaal=0.6)
+        wk = mix(lin((170, 185, 200)), lin((255, 255, 255)), np.clip(rand * 1.4, 0, 1))
+        return mix(c, wk, dek * 0.9)
+
+    def mistkleur(self, rd):
+        return self.mist[None].repeat(len(rd), 0)
+
+
+def waterval():
+    k = Waterval()
+    img, rd = k.render(W, H, v3(0.0, 2.5, 2.0), v3(1.0, 6.0, 30.0), 62)
+    GRAS = 20
+    mat = splits_groen(img, k.mat_kaart.reshape(H, W), k.ROTS, GRAS)
+    omzet = dict(ladders=["blauw", "zee", "grijs"],
+                 per_mat={k.ROTS: "grijs", GRAS: "bos", k.BLAD: ["bos", "gras"], k.VAL: ["ijs", "zee"],
+                          k.SCHUIM: "ijs", k.TEMPEL: ["aarde", "woestijn", "gras"], k.WATER: ["zee", "blauw", "gras"]},
+                 zacht_per={k.WATER: dict(zacht=5, ry=0, keer=2, sigma=0.6)}, patroon_per={k.WATER: "lijn"},
+                 silhouet=[k.BLAD, k.TEMPEL], silhouet_sprong=0.35)
+    return img, mat, dict(omzet, diepte=k.diepte_kaart)
+
+
+# ================================================================ 12. heteluchtballonnen boven de velden
+class Ballonnen(Wereld):
+    zon = norm(v3(-0.7, 0.35, 0.45))
+    zonkleur = lin((255, 235, 200)) * 2.3
+    hemelamb = lin((130, 165, 230)) * 0.65
+    mist = lin((200, 215, 235))
+    mist_dicht = 0.003
+    tmax = 300.0
+    ontspan = 0.6
+    LAND, MAND, BOOM, BALLON = range(1, 5)          # ballon n = materiaal BALLON + stel
+    BALLONNEN = [((-6.0, 9.5, 18.0), 2.8, 0), ((6.0, 12.0, 30.0), 3.0, 1), ((15.0, 8.0, 40.0), 2.6, 2),
+                 ((-16.0, 13.0, 46.0), 2.4, 2)]
+
+    def __init__(self):
+        rng = np.random.default_rng(61)
+        self.bomen = [(rng.uniform(-40, 40), rng.uniform(14, 70)) for _ in range(30)]
+
+    def hoogte(self, x, z):
+        return 3.0 * fbm(x * 0.03, z * 0.03, 3, 62) + 1.2 * fbm(x * 0.09, z * 0.09, 2, 63) - 2.0
+
+    def ballon(self, p, c, r):
+        bol = sd_bol(p, c, r)
+        kegel = sd_kegelstomp(p, c + v3(0, -r * 0.75, 0), r * 0.28, r * 0.85, r * 0.55)
+        return smin(bol, kegel, r * 0.25)
+
+    def sdf(self, p):
+        s = Scene()
+        s.start(len(p))
+        s.voeg(terrein_sdf(p, self.hoogte(p[:, 0], p[:, 2]), 0.5), self.LAND)
+        for c, r, stel in self.BALLONNEN:
+            c = v3(*c)
+            s.voeg(self.ballon(p, c, r), self.BALLON + stel)
+            s.voeg(sd_doos(p, c + v3(0, -r * 1.75, 0), [r * 0.18, r * 0.14, r * 0.18], 0.03), self.MAND)
+        for x0, z0 in self.bomen:
+            hb = self.hoogte(np.array([x0]), np.array([z0]))[0]
+            s.voeg(sd_bol(p, v3(x0, hb + 0.9, z0), 0.9), self.BOOM)
+        return s.d, s.m
+
+    def materiaal(self, m, p, n, rd):
+        alb, emi, glans, spiegel = lege(len(p))
+        l = m == self.LAND
+        if l.any():
+            x, z = p[l, 0], p[l, 2]
+            vak = _hash(np.floor(x * 0.12 + 0.3 * np.sin(z * 0.05)), np.floor(z * 0.18), 64)
+            kleuren = np.array([lin((70, 160, 40)), lin((235, 205, 60)), lin((60, 130, 40)), lin((160, 95, 40)),
+                                lin((120, 180, 50))])
+            alb[l] = kleuren[np.minimum((vak * 5).astype(int), 4)]
+            rand = np.minimum(np.abs((x * 0.12 + 0.3 * np.sin(z * 0.05)) % 1 - 0.5), np.abs((z * 0.18) % 1 - 0.5))
+            alb[l] = mix(alb[l], lin((50, 80, 35)), smooth(0.46, 0.5, 0.5 - rand) * 0)
+        b = m >= self.BALLON
+        if b.any():
+            idx = np.zeros(b.sum(), dtype=int)
+            pb = p[b]
+            beste = np.full(b.sum(), 1e9)
+            for i, (c, r, _) in enumerate(self.BALLONNEN):
+                d = np.linalg.norm(pb - v3(*c), axis=-1)
+                idx = np.where(d < beste, i, idx)
+                beste = np.minimum(beste, d)
+            uit = np.zeros((b.sum(), 3))
+            stel = [((220, 40, 40), (250, 210, 60)), ((40, 70, 200), (240, 240, 240)), ((60, 160, 60), (250, 150, 40))]
+            for i, (c, r, s) in enumerate(self.BALLONNEN):
+                k = idx == i
+                if not k.any():
+                    continue
+                q = pb[k] - v3(*c)
+                baan = (np.floor((np.arctan2(q[:, 0], q[:, 2]) + np.pi) / (np.pi / 4)) % 2).astype(bool)
+                a, b2 = stel[s]
+                uit[k] = np.where(baan[:, None], lin(a), lin(b2))
+            alb[b] = uit
+            emi[b] = uit * 0.35
+            glans[b] = 0.4
+        md = m == self.MAND
+        if md.any():
+            alb[md] = lin((110, 70, 40))
+        bo = m == self.BOOM
+        if bo.any():
+            alb[bo] = lin((40, 95, 35))
+        return alb, emi, glans, spiegel, n
+
+    def hemel(self, rd):
+        y = vlak(rd)
+        c = kleurmap(y * 2.0, [(0.0, (240, 225, 200)), (0.12, (190, 215, 240)), (0.5, (110, 160, 235)),
+                                (1.0, (60, 100, 210))])
+        dek, rand = wolken(rd, seed=65, dicht=0.62, schaal=0.5)
+        wk = mix(lin((180, 185, 205)), lin((255, 255, 255)), np.clip(rand * 1.4, 0, 1))
+        return mix(c, wk, dek * 0.85)
+
+    def mistkleur(self, rd):
+        return self.mist[None].repeat(len(rd), 0)
+
+
+def ballonnen():
+    k = Ballonnen()
+    img, rd = k.render(W, H, v3(0.0, 9.0, 0.0), v3(0.0, 7.0, 40.0), 62)
+    GRAS = 20
+    mat = splits_groen(img, k.mat_kaart.reshape(H, W), k.LAND, GRAS)
+    # de banen met de hand: per ballon twee vaste kleuren, de kant in de schaduw een tint donkerder
+    banen = {0: ((220, 40, 40), ROOD, ROOD, (250, 210, 60), GEEL, ORANJE),     # hooguit 3 kleuren per vakje
+             1: ((40, 70, 200), BLAUW, BLAUW, (240, 240, 240), WIT, LBLAUW),
+             2: ((60, 160, 60), GROEN, GROEN, (250, 150, 40), ORANJE, BRUIN)}
+    vast = np.full((H, W // 2), -1, dtype=np.int64)
+    m2, rgb = mat[:, 0::2], (img[:, 0::2].astype(float) + img[:, 1::2]) / 2
+    helder = rgb.sum(-1)
+    for stel, (ka, a1, a2, kb, b1, b2) in banen.items():
+        hier = m2 == k.BALLON + stel
+        if not hier.any():
+            continue
+        tint = rgb - rgb.mean(-1, keepdims=True)                 # de kleurrichting, los van grijs (de nevel)
+        ra, rb = np.array(ka) - np.mean(ka), np.array(kb) - np.mean(kb)
+        da = 0.25 * (ra @ ra - rb @ rb) - tint @ (ra - rb)      # < 0: dichter bij kleur a (nevel telt half)
+        db = np.zeros_like(da)
+        schaduw = helder < np.percentile(helder[hier], 30)
+        kleur = np.where(da < db, np.where(schaduw, a2, a1), np.where(schaduw, b2, b1))
+        vast[hier] = kleur[hier]
+    omzet = dict(ladders=["blauw", "ijs", "grijs"],
+                 per_mat={k.LAND: "akker", GRAS: "gras", k.BOOM: "bos", k.MAND: "aarde",
+                          k.BALLON: "vuur", k.BALLON + 1: "blauw", k.BALLON + 2: "gras"},
+                 zacht_per={k.BALLON + i: dict(zacht=0, keer=0) for i in range(3)},
+                 silhouet=[k.BALLON, k.BALLON + 1, k.BALLON + 2, k.MAND, k.BOOM], silhouet_sprong=0.3, vast=vast)
+    return img, mat, dict(omzet, diepte=k.diepte_kaart)
+
+
 # ================================================================ 0. titel: LUMEN in goud voor een zonsopkomst
 class Titel(Wereld):
     zon = norm(v3(0.0, 0.05, 1.0))
@@ -1018,4 +1472,5 @@ def titel():
 
 
 SCENES = {"titel": titel, "kust": kust, "molen": molen, "onderwater": onderwater, "nachtstad": nachtstad, "canyon": canyon,
-          "bergmeer": bergmeer, "vulkaan": vulkaan, "planeet": planeet}
+          "bergmeer": bergmeer, "vulkaan": vulkaan, "planeet": planeet, "noorderlicht": noorderlicht,
+          "kasteel": kasteel, "waterval": waterval, "ballonnen": ballonnen}

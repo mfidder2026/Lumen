@@ -43,7 +43,7 @@ class Spel:
         self.uit.mkdir(parents=True, exist_ok=True)
         port = c64run.free_port()
         log = open(ROOT / "vice.log", "w")
-        # de diskette: het spel laadt de levelbeelden zelf (L1..L8). Standaard met de snelle virtuele drive;
+        # de diskette: het spel laadt de levelbeelden zelf (LA..LL). Standaard met de snelle virtuele drive;
         # ECHTEDRIVE=1 emuleert de 1541 echt (trager, maar test het echte seriële laden).
         # Het spel schrijft er ook op (de topscore, "LUMEN HI"): daarom een eigen kopie van build/lumen.d64,
         # die stop() weer weggooit. Met d64= een eigen diskette die blijft staan (scenario topscore).
@@ -318,10 +318,10 @@ def irq_aan(spel):
 
 
 def ts_tabel(spel):
-    """spoor/sector van L1..L8 en (plek 9) LUMEN HI"""
+    """spoor/sector van LA..LL en (plek 13) LUMEN HI"""
     a = spel.sym["ts_tabel"]
-    d = c64run.dump_bytes(spel.mon.run([f"m {a:04x} {a + 17:04x}"]))
-    return [d.get(a + i, 0) for i in range(18)]
+    d = c64run.dump_bytes(spel.mon.run([f"m {a:04x} {a + HIPLEK + 1:04x}"]))
+    return [d.get(a + i, 0) for i in range(HIPLEK + 2)]
 
 
 def start_level(spel):
@@ -331,7 +331,7 @@ def start_level(spel):
 
 
 def geladen(spel, n, wat=""):
-    """wacht tot het laden van Ln begint en klaar is, vergelijk de laadbuffer met het bestand"""
+    """wacht tot het laden van level n begint en klaar is, vergelijk de laadbuffer met het bestand"""
     t0 = time.time()
     while irq_aan(spel) and time.time() - t0 < 15:
         time.sleep(0.05)
@@ -346,12 +346,52 @@ def geladen(spel, n, wat=""):
         d.update(c64run.dump_bytes(spel.mon.run([f"m {a:04x} {min(a + 1023, begin + len(prg) - 3):04x}"])))
     fout = sum(1 for i, b in enumerate(prg[2:]) if d.get(begin + i) != b)
     t = spel.lees("laadfout", "level", "geensnel", "drive_bekend")
-    print(f"L{n}{wat}: {duur:.1f} s, {len(prg) - 2} bytes, {fout} verschillen, {t}{meting(spel)}")
-    return fout == 0 and t["laadfout"] == 0
+    mok = monster_goed(spel, n, prg)
+    print(f"L{chr(64 + n)}{wat}: {duur:.1f} s, {len(prg) - 2} bytes, {fout} verschillen, {t}{meting(spel)}"
+          f", monster {'goed' if mok else 'FOUT'}")
+    return fout == 0 and t["laadfout"] == 0 and mok
+
+
+def lz_stromen(data):
+    """de LZ-stromen van een levelbestand (zonder laadadres), uitgepakt (tools/maakkunst.py, lz)"""
+    uit, i = [], 0
+    while i < len(data):
+        o = bytearray()
+        while data[i]:
+            t = data[i]
+            i += 1
+            if t < 128:
+                o += data[i:i + t]
+                i += t
+            else:
+                a = data[i] | data[i + 1] << 8
+                i += 2
+                for _ in range(t - 125):
+                    o.append(o[-a])
+        uit.append(bytes(o))
+        i += 1
+    return uit
+
+
+def monster_goed(spel, n, prg):
+    """de twee vormen van de kern (vierde stroom van het bestand) in de spriteblokken en de kleuren van
+    level n (data/lumen/monsterkleur.bin) in de VIC"""
+    vormen = lz_stromen(prg[2:])[3]
+    spel.beelden(25)                                    # de IRQ gaat al aan voor het uitpakken en sprites_init
+    a = 0xC440                                          # SPRBLOK + 64 (src/kaart.asm): PTR_KERN
+    d = c64run.dump_bytes(spel.mon.run([f"m {a:04x} {a + 127:04x}"]))
+    kl = (ROOT / "data" / "lumen" / "monsterkleur.bin").read_bytes()
+    v = c64run.dump_bytes(spel.mon.run(["m d025 d028"]))
+    kleuren = (v.get(0xD028, 0) & 15, v.get(0xD025, 0) & 15, v.get(0xD026, 0) & 15)
+    gezien = bytes(d.get(a + i, -1) & 255 for i in range(128))
+    if gezien != vormen or kleuren != (kl[n - 1], kl[AANTAL + n - 1], kl[2 * AANTAL + n - 1]):
+        print(f"   monster: {gezien[:12].hex()} / {vormen[:12].hex()} ({len(vormen)}), kleuren {kleuren} {v}")
+    return gezien == vormen and \
+        kleuren == (kl[n - 1], kl[AANTAL + n - 1], kl[2 * AANTAL + n - 1])
 
 
 def level_halen(spel, n):
-    """het lopende level meteen halen (vijanden stil, bijna 75 % geclaimd); daarna laadt Ln"""
+    """het lopende level meteen halen (vijanden stil, bijna 75 % geclaimd); daarna laadt level n"""
     spel.beelden(130)
     spel.zet("vij_snel", 0, 0, 0, 0, 0)
     spel.zet("vij_aan", 1, 0, 0, 0, 0)
@@ -359,7 +399,8 @@ def level_halen(spel, n):
     prisma_uit(spel)
     spel.zet("vij_xlo", 230)
     spel.zet("vij_xhi", 0)
-    spel.zet("level", n - 2)                            # na "level gehaald" wordt dit n - 1: bestand Ln
+    spel.zet("level", n - 2)                            # na "level gehaald" wordt dit n - 1: level n
+    spel.zet("levelbcd", int(str(n - 1), 16))           # en het nummer in de HUD n (BCD)
     doel = 2574 - 20
     spel.zet("geclaimd", doel & 0xFF, doel >> 8)
     spel.houd(LINKS, 2 * 34)
@@ -370,7 +411,7 @@ def level_halen(spel, n):
 
 
 def alle(spel):
-    """alle acht levels achter elkaar van de schijf: na elk laden de laadbuffer vergelijken met het
+    """alle twaalf levels achter elkaar van de schijf: na elk laden de laadbuffer vergelijken met het
     bestand, dan het level meteen halen en door naar het volgende. Om en om de melding "level gehaald"
     met vuur overslaan of helemaal uitzitten (de 1541-motor wordt op twee momenten aangezet)."""
     spel.beelden(60)
@@ -929,7 +970,8 @@ def prisma(spel):
     print(f"{sum(goed)} van de {len(goed)} controles goed")
 
 
-AANTAL = 8
+AANTAL = 12                                             # = AANTAL_LEVELS in src/kaart.asm
+HIPLEK = 2 * AANTAL                                     # LUMEN HI in ts_tabel
 
 
 C1541 = Path(c64run.c1541_pad())
@@ -997,10 +1039,10 @@ def game_over_met(spel, score):
 def topscore(uit):
     """de topscore op de schijf ("LUMEN HI"), met een eigen diskette en vier keer VICE starten.
     Met ECHTEDRIVE=1 (snellader): lezen als bestand 9 van de tabel, bewaren ter plekke (U1/U2).
-    1. nieuwe schijf: topscore 0 (echte 1541: plek 9 leeg, er valt niets te lezen; virtueel: de KERNAL, 62)
-       - game over met 12340: weggooien + SAVE, "00"; echte 1541: daarna de tabel opnieuw, plek 9 gevuld
+    1. nieuwe schijf: topscore 0 (echte 1541: plek 13 leeg, er valt niets te lezen; virtueel: de KERNAL, 62)
+       - game over met 12340: weggooien + SAVE, "00"; echte 1541: daarna de tabel opnieuw, plek 13 gevuld
        - game over met 23450: echte 1541 ter plekke; virtueel weer weggooien + SAVE
-       - echte 1541: plek 9 wijst naar de eerste sector van L1: niet van ons, dus weggooien + SAVE (34560);
+       - echte 1541: plek 13 wijst naar de eerste sector van L1: niet van ons, dus weggooien + SAVE (34560);
          L1 laadt daarna nog byte voor byte goed
     2. opnieuw opstarten: topscore 34560 van de schijf (echte 1541: met de snellader)
     3. een kapot bestand (controlebyte fout): topscore 0
@@ -1035,30 +1077,30 @@ def topscore(uit):
         nieuw, gezien = game_over_met(spel, score)
         t = spel.lees("hi", "hi_weg", "drive_bekend")
         st = hifout(spel)
-        plek = ts_tabel(spel)[16:18]
+        plek = ts_tabel(spel)[HIPLEK:HIPLEK + 2]
         ok = nieuw and (t["hi"], t["hi_weg"], st) == (f"{score:06d}", weg, st_verwacht)
-        check(wat, ok, f"{t}, 1541 '{st}', plek 9 {plek}, melding gezien {gezien}")
+        check(wat, ok, f"{t}, 1541 '{st}', plek 13 {plek}, melding gezien {gezien}")
         return t, plek
 
     try:
         spel, hi, hoe, st = opstarten()
         try:
-            plek = ts_tabel(spel)[16:18]
+            plek = ts_tabel(spel)[HIPLEK:HIPLEK + 2]
             if echt:
                 check("1. nieuwe schijf", (hi, hoe, plek) == ("000000", 0, [0, 0]),   # 0: niets te lezen
-                      f"hi {hi}, gelezen {hoe}, plek 9 {plek}")
+                      f"hi {hi}, gelezen {hoe}, plek 13 {plek}")
             else:
                 check("1. nieuwe schijf", (hi, hoe, st) == ("000000", 2, "62"), f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
             t, plek = bewaard("   12340 bewaard (weggooien + SAVE)", 12340, 2)
             if echt:
-                check("   daarna de tabel opnieuw", plek[0] != 0 and t["drive_bekend"] == 1, f"plek 9 {plek}")
+                check("   daarna de tabel opnieuw", plek[0] != 0 and t["drive_bekend"] == 1, f"plek 13 {plek}")
             t, plek = bewaard("   23450 bewaard" + (" (ter plekke)" if echt else ""), 23450, 1 if echt else 2)
             data = None
             if echt:
                 l1 = ts_tabel(spel)[0:2]
-                spel.zet("ts_tabel", *ts_tabel(spel)[:16], *l1)   # plek 9 -> de eerste sector van L1
-                t, plek = bewaard("   34560: plek 9 wijst naar L1, dus weggooien + SAVE", 34560, 2)
-                check("   en plek 9 weer goed", plek[0] != 0 and plek != l1, f"L1 {l1}, plek 9 {plek}")
+                spel.zet("ts_tabel", *ts_tabel(spel)[:HIPLEK], *l1)   # plek 13 -> de eerste sector van LA
+                t, plek = bewaard("   34560: plek 13 wijst naar LA, dus weggooien + SAVE", 34560, 2)
+                check("   en plek 13 weer goed", plek[0] != 0 and plek != l1, f"L1 {l1}, plek 13 {plek}")
             else:
                 t, plek = bewaard("   34560 bewaard", 34560, 2)
             start_level(spel)
@@ -1107,7 +1149,7 @@ def topscore(uit):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--uit", default=str(ROOT / "build" / "test"))
-    ap.add_argument("--level", type=int, default=1, help="scenario spoor: op dit level (1-8)")
+    ap.add_argument("--level", type=int, default=1, help="scenario spoor: op dit level (1-12)")
     ap.add_argument("--scenario", default="standaard", choices=["standaard", "overgang", "groot", "laden", "alle", "terugval", "spoor",
                                                          "jager", "prisma", "topscore"])
     a = ap.parse_args()

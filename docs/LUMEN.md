@@ -26,8 +26,8 @@ release (zie "Bouwen en testen").
   "Het prisma" hieronder).
 - De **topscore** blijft bewaard: na game over met een nieuwe topscore schrijft het spel hem op de
   diskette (bestand `LUMEN HI`), bij het opstarten leest het hem terug (zie "De topscore op de schijf").
-- 8 levels met elk een eigen beeld; daarna opnieuw, sneller. Per level meer en snellere vonken (hooguit
-  vier) en een snellere jager.
+- 12 levels met elk een eigen beeld en een eigen monster in de rol van de kern (zie "De monsters");
+  daarna opnieuw, sneller. Per level meer en snellere vonken (hooguit vier) en een snellere jager.
 - Besturing: joystick poort 2, de cursortoetsen (pijltjes) of W A S D, met SPATIE als vuur. P = pauze,
   RUN/STOP = terug naar de titel.
 
@@ -160,7 +160,7 @@ randcellen (`is_rand`); in het donker en op de snijlijn komt hij niet.
 
 | Adres | Inhoud |
 |---|---|
-| `$0801–$4c89` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
+| `$0801–$4cf7` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
 | `$5000–$79ff` | laadbuffer: het levelbeeld zoals het van de schijf komt |
 | `$7a00–$7d97` | kleur-RAM van het beeld (`KLEURKOPIE`), om onder de snijlijn terug te zetten |
 | `$7e00–$7fff` | de lijn: kolommen en rijen (max. 250 cellen) |
@@ -169,7 +169,7 @@ randcellen (`is_rand`); in het donker en op de snijlijn komt hij niet.
 | `$9000` | `BEZET`: de buur rechtsonder van cel (79, 45), voor `is_rand` |
 | `$9100–$92ff` | stapel van de vulling (rijen, kolommen); `$9300–$9fff` is vrij |
 | `$a000–$bcbf` | het beeld van het huidige level (onder de BASIC-ROM) |
-| `$c000–$c7ff` | scherm, spritepointers, spritevormen (12 van de 16 blokken) |
+| `$c000–$c7ff` | scherm, spritepointers, spritevormen (12 van de 16 blokken; blok 1–2 = het monster van het level) |
 | `$c800–$c9ff` | tekenset: het eigen font, omgekeerd |
 | `$ca00–$caff` | sectorbuffer van de snellader |
 | `$e000–$ff3f` | bitmap (onder de KERNAL-ROM) |
@@ -179,9 +179,10 @@ CIA-matrix gelezen.
 
 ## Diskette en laden
 
-De negen beelden samen zijn ongeveer 43 KB gecomprimeerd; dat past niet naast het spel in het geheugen.
-Daarom staat alleen het titelbeeld in het programma en laadt het spel bij elk level het bestand `L1`..`L8`
-van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`).
+De dertien beelden samen zijn ongeveer 59 KB gecomprimeerd; dat past niet naast het spel in het geheugen.
+Daarom staat alleen het titelbeeld in het programma en laadt het spel bij elk level het bestand `LA`..`LL`
+(level 1–12) van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`). Een letter
+in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode het level met één `sbc`.
 
 - `laad_schijf` (`src/schijf.asm`): muziek stil, raster-IRQ en sprites uit, `$01 = $36` (KERNAL aan, BASIC
   blijft uit zodat `$a000` RAM blijft), dan eerst de snellader, anders `SETLFS`/`SETNAM`/`LOAD` van het
@@ -189,17 +190,19 @@ van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`
   (`laadfout` = 1), dan speel je dat level op het titelbeeld. Bij het opstarten zet
   `schijf_voorbereiden` de snellader alvast klaar (zie hieronder).
 - Tijdens het laden blijft het vorige beeld staan (titel of het net gehaalde level) met onderin
-  `LOADING LEVEL n`. Een raster-split kan dan niet (de KERNAL houdt interrupts tegen, en de snellader
+  `LOADING LEVEL nn` (het nummer uit de HUD, `levelbcd`: in de tweede ronde 13–24). Een raster-split kan dan niet (de KERNAL houdt interrupts tegen, en de snellader
   telt cycli), dus het hele scherm is even multicolor-bitmap en de melding staat groot in bitmaprij 23–24
   (`melding_aan`); de HUD-regels gaan zolang opzij en komen daarna terug (`melding_uit`).
-- Een beeldbestand = drie LZ-stromen achter elkaar: bitmap → `$a000`, schermkleuren → `$c000` (rij 0–22),
-  kleur-RAM → `KLEURKOPIE`. `kleur_init` zet die kopie in het kleur-RAM.
+- Een levelbestand = vier LZ-stromen achter elkaar: bitmap → `$a000`, schermkleuren → `$c000` (rij 0–22),
+  kleur-RAM → `KLEURKOPIE`, en het monster (128 bytes: twee spriteblokken) → `$c440`. `kleur_init` zet de
+  kopie in het kleur-RAM, `sprites_init` de kleuren van het monster (`monsterkleur`, per level). Lukt het
+  laden niet, dan blijft het monster van het vorige level staan (in de kleuren van dit level).
 
 ### De snellader
 
 1. **Bij het opstarten** (`schijf_voorbereiden`, beeld en interrupts nog uit) stuurt de C64 de drivecode
    (489 bytes, `M-W` in blokken van 32) naar `$0500` in de 1541 en start die met `M-E`, nog via de
-   KERNAL. Die code leest de hele directory en stuurt spoor en sector van `L1`..`L8` terug (`ts_tabel`),
+   KERNAL. Die code leest de hele directory en stuurt spoor en sector van `LA`..`LL` terug (`ts_tabel`),
    en van `LUMEN HI` (zie "De topscore op de schijf").
    De motor draait dan nog van het laden van LUMEN; het scherm blijft ~1,5 s langer zwart.
 2. **Bij elk level** kijkt de C64 met `M-R` of het merkteken aan het eind van de drivecode er nog staat
@@ -271,9 +274,9 @@ van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`
   er niet; dan is de topscore 0. Een record telt alleen als het precies 6 bytes zijn, `LH` en de
   controlebyte kloppen en elke nibble 0–9 is.
 - **Met de snellader** (een 1541): de drivecode leest bij het opstarten toch al de hele directory; hij
-  onthoudt ook spoor en sector van `LUMEN HI`, als negende plek in de tabel (`d_tabel`/`ts_tabel`, nu
-  18 bytes; de drivecode eindigt op `$06fd`, de grens is `$0700`). `hi_laden` (na `schijf_voorbereiden`)
-  leest het dan als "bestand 9" met de snellader naar `LAADBUF`. Staat het er niet, dan valt er niets te
+  onthoudt ook spoor en sector van `LUMEN HI`, als dertiende plek in de tabel (`d_tabel`/`ts_tabel`, nu
+  26 bytes, na `LA`..`LL`; de drivecode eindigt op `$06f7`, de grens is `$0700`). `hi_laden` (na
+  `schijf_voorbereiden`) leest het dan als "bestand LM" met de snellader naar `LAADBUF`. Staat het er niet, dan valt er niets te
   lezen.
 - **Bewaren** (`hi_bewaren`, na game over, alleen bij een echt hogere score; RUN/STOP telt niet als game
   over): `SAVING HI-SCORE` in beeld, op dezelfde manier als `LOADING LEVEL n` (`schijf_begin` en
@@ -296,11 +299,11 @@ van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`
 - Na elk antwoord van de 1541 leest het spel het foutkanaal (`lees_status`, de eerste twee tekens in
   `hifout`), zodat het lampje niet blijft knipperen. Na bewaren staat de snellader niet meer zeker in de
   1541 (de DOS gebruikt zijn buffers): `drive_bekend` is dan 0 en `laad_schijf` stuurt de drivecode
-  opnieuw. De plekken van L1..L8 blijven goed: die bestanden veranderen niet. Voor de testdriver:
+  opnieuw. De plekken van LA..LL blijven goed: die bestanden veranderen niet. Voor de testdriver:
   `hi_hoe` (0 = niets gelezen, 1 = snellader, 2 = KERNAL), `hi_weg` (1 = ter plekke, 2 = weggooien +
   `SAVE`) en `hinieuw` (2 = bewaren gedaan).
 - **Motor alvast aan:** bij een nieuwe topscore roept `game_over` `VOORUIT` beelden voor het einde van
-  `GAME OVER` `schijf_vooruit` aan met plek 9: de motor loopt al en de kop staat op het spoor van
+  `GAME OVER` `schijf_vooruit` aan met plek 13: de motor loopt al en de kop staat op het spoor van
   `LUMEN HI` (nog onbekend: spoor 18, de directory, waar weggooien en `SAVE` toch heen moeten).
 - **Meting (VICE 3.10, echte 1541-emulatie, monitor-stopwatch):** bewaren ter plekke 0,92 s (eerst, met
   de KERNAL: 6,4 s; zonder de motor vooraf: 2,2 s). De eerste keer op een nieuwe diskette (weggooien +
@@ -311,9 +314,10 @@ van de diskette (`build/lumen.d64`, gemaakt door de `.disk`-regel in `lumen.asm`
 
 Alle beelden zijn eigen ontwerpen, gemaakt in drie stappen:
 
-1. `tools/beelden.py` beschrijft negen 3D-scènes (titel met gouden letters LUMEN voor een zonsopkomst,
+1. `tools/beelden.py` beschrijft dertien 3D-scènes (titel met gouden letters LUMEN voor een zonsopkomst,
    vuurtoren, molen bij de bollenvelden, onder water, stad bij nacht, canyon, bergmeer, vulkaan, vreemde
-   planeet). `tools/render3d.py` rendert ze met afstandsvelden: zon, schaduw, omgevingslicht, wolken,
+   planeet, noorderlicht boven een fjord met een hut, een burcht op een heuvel bij zonsondergang, een
+   waterval in de jungle met een tempeltrap, heteluchtballonnen boven de akkers). `tools/render3d.py` rendert ze met afstandsvelden: zon, schaduw, omgevingslicht, wolken,
    mist en spiegelend water.
 2. `tools/c64omzet.py` (`schilder_omzetten`) zet het resultaat om zoals een C64-tekenaar werkt:
    - elk gebied krijgt een *ladder* van verwante C64-kleuren van donker naar licht (per materiaal uit de
@@ -332,9 +336,38 @@ Alle beelden zijn eigen ontwerpen, gemaakt in drie stappen:
      buurkleur vlakbij.
    De lucht loopt in rechte banden over het scherm (`vlak()` in `render3d.py`: geen kromming door het
    brede beeldveld). Gras op een rots of berg krijgt een eigen materiaal (`splits_groen`) en zo een eigen
-   ladder.
-3. `tools/maakkunst.py` comprimeert (eigen LZ) en schrijft `data/lumen/titel.lz` en `l1.prg`..`l8.prg`
+   ladder. De banen van de ballonnen zet het script met de hand in vaste kleuren (`vast`, hooguit drie
+   per vakje), zoals een tekenaar dat zou doen: de ladders maakten er bruin van.
+3. `tools/maakkunst.py` comprimeert (eigen LZ) en schrijft `data/lumen/titel.lz` en `l1.prg`..`l12.prg`
    (laadadres `$5000`), plus voorbeelden in `build/lumen/` (`bronNN.png` = render, `beeldNN.png` = C64).
+   Daarna zet hij achter elk levelbestand het monster (`zet_monster`, vervangt een eerder monster; de
+   beelden worden dan niet opnieuw gerenderd).
+
+### De monsters
+
+Elk level heeft een eigen monster in de rol van de kern: zelfde vak (40×36), zelfde gedrag, eigen vorm en
+kleuren. `MONSTERS` in `tools/maakkunst.py` tekent ze als functie van (x, y, vorm) op een multicolor-sprite
+van 12×21 (2×2 vergroot); de engine wisselt elke 8 beelden tussen de twee vormen.
+
+| Level | Beeld | Monster | Kleuren (eigen, `$d025`, `$d026`) |
+|---|---|---|---|
+| 1 | vuurtoren | de kern: stekelige bol met één oog | paars, roze, geel |
+| 2 | molen | bloemwiek met zes bladen en een oog in de naaf | oranje, geel, wit |
+| 3 | onder water | kwal met golvende tentakels | roze, paars, wit |
+| 4 | stad bij nacht | vleermuis die met de vleugels slaat | paars, blauw, geel |
+| 5 | canyon | gehoornde kever met lopende poten | groen, lichtgroen, geel |
+| 6 | bergmeer | draaiende ijsster | cyaan, wit, lichtblauw |
+| 7 | vulkaan | vuurgeest met flakkerende vlammen | geel, rood, wit |
+| 8 | planeet | vliegende schotel met een straal | grijs, lichtgroen, cyaan |
+| 9 | noorderlicht | poolgeest met een golvende zoom | wit, cyaan, roze |
+| 10 | burcht | lege ridderhelm met gloeiende ogen | lichtgrijs, rood, geel |
+| 11 | waterval | kikker met een kwakende keel | lichtgroen, groen, geel |
+| 12 | ballonnen | boze onweerswolk, met bliksem | lichtgrijs, grijs, geel |
+
+`data/lumen/monsterkleur.bin` heeft de kleuren als drie tabellen van 12; `src/vijand.asm` neemt die op
+(`monsterkleur`). `sprites.bin` houdt de kern van level 1 in blok 1–2, voor het titelscherm en een losse
+`.prg` zonder diskette. Moeilijkheid per level (`kernsnel`, `aantalvonken`, `vonksnel`, `jagersnel`): de
+eerste acht zoals ze waren, level 9–12 iets sneller (kern 7, 8, 8, 8).
 
 ## Bestanden
 
@@ -354,11 +387,11 @@ Alle beelden zijn eigen ontwerpen, gemaakt in drie stappen:
 | `tools/beelden.py` | de negen scènes (vormen, materialen, licht, hemel) en per scène welke kleurladders |
 | `tools/render3d.py` | kleine raymarcher in numpy: afstandsvelden, schaduw, AO, wolken, water, mist |
 | `tools/c64omzet.py` | RGB → multicolor-bitmap: kleurladders, gladstrijken, banden met raster op de overgang, randen |
-| `tools/maakkunst.py` | rendert en zet alle beelden om, comprimeert ze, maakt de 12 sprites en het font → `data/lumen/` |
+| `tools/maakkunst.py` | rendert en zet alle beelden om, comprimeert ze, maakt de 12 sprites, de 12 monsters en het font → `data/lumen/` |
 | `tools/lettertype.py` | het eigen font (64 tekens) en een voorbeeldplaatje met de kleurverlopen |
 | `tools/speeltest.py` | start een kopie van de diskette in VICE, speelt via de testbyte `testinv` en maakt screenshots |
 | `tools/c64run.py` | VICE starten zonder venster, met de monitor op afstand; `speeltest.py` bouwt erop |
-| `tools/readmebeelden.py` | de titel en de acht levelbeelden voor de README (`docs/beelden/`), uit dezelfde bestanden als het spel |
+| `tools/readmebeelden.py` | de titel, de twaalf levelbeelden en de monsters voor de README (`docs/beelden/`), uit dezelfde bestanden als het spel |
 | `src/diag.asm` | alleen met `-define DIAG`: wat het laden van een level deed, in de HUD |
 | `c64beeld.py` | C64-palet en kleurafstanden (Lab) voor de beeldgereedschappen |
 | `build.sh` | syntax-check (als de checker er is) en Kick Assembler → `build/lumen.prg` + `build/lumen.d64` |
@@ -369,30 +402,30 @@ Alle beelden zijn eigen ontwerpen, gemaakt in drie stappen:
 
 ```bash
 python3 tools/maakkunst.py                        # alle beelden (± 1 minuut); of alleen: ... kust molen
-python3 tools/maakkunst.py sprites                # alleen de sprites en het font
+python3 tools/maakkunst.py sprites                # alleen de sprites, de monsters (in de levelbestanden) en het font
 ./build.sh lumen.asm                              # build/lumen.prg + build/lumen.d64
 python3 tools/speeltest.py                        # titel, twee vakken, lont (precieze stappen, vijanden stil)
 python3 tools/speeltest.py --scenario overgang    # level gehaald, level 2 van schijf, game over, titel
 python3 tools/speeltest.py --scenario groot       # meet een grote vulling
 ECHTEDRIVE=1 python3 tools/speeltest.py           # met echte 1541-emulatie in plaats van de snelle drive
 ECHTEDRIVE=1 python3 tools/speeltest.py --scenario laden   # laadtijd level 1, laadbuffer byte voor byte
-ECHTEDRIVE=1 python3 tools/speeltest.py --scenario alle    # alle acht levels laden en vergelijken (melding om en om overgeslagen)
+ECHTEDRIVE=1 python3 tools/speeltest.py --scenario alle    # alle twaalf levels laden en vergelijken, met het monster (melding om en om overgeslagen)
 ECHTEDRIVE=1 python3 tools/speeltest.py --scenario terugval   # verkeerde plek in de tabel, 1541 twee keer gereset
 python3 tools/speeltest.py --scenario spoor --level 3         # de lijn naast licht: elk beeldpunt nalezen
 python3 tools/speeltest.py --scenario jager       # de jager: elke stap nagelopen, raken, springen
 python3 tools/speeltest.py --scenario prisma      # het prisma: verschijnen, weg, lont, bevriezen, leven, punten
 python3 tools/speeltest.py --scenario topscore    # topscore bewaren en teruglezen, kapot bestand, beveiligde schijf
-ECHTEDRIVE=1 python3 tools/speeltest.py --scenario topscore   # met de snellader: lezen als bestand 9, ter plekke bewaren
+ECHTEDRIVE=1 python3 tools/speeltest.py --scenario topscore   # met de snellader: lezen als plek 13 van de tabel, ter plekke bewaren
 ./build.sh lumen.asm -define METING               # met tijdstempels in de snellader (zie `alle`)
 ./build.sh lumen.asm -define KLEINESTAPEL         # stapel van de vulling 4 groot: test vl_herstel
 ./build.sh lumen.asm -define DIAG                 # na het laden van een level in de HUD: wat het laden deed (src/diag.asm)
 ./build.sh lumen.asm -define DIAG -define KAPOTTESOM   # de drive stuurt een foute controlebyte: test de terugval
-python3 tools/readmebeelden.py                    # docs/beelden/titel.png en levels.png voor de README
+python3 tools/readmebeelden.py                    # docs/beelden/titel.png, levels.png en monsters.png voor de README
 ```
 
 **De testversie `DIAG`** zet na het laden van een level 14 tekens op de plek van `GOAL 75%`:
 `E<laadfout> S<geensnel> B<drive_bekend>`, dan `T`, `L` en `K` met `+` (klopt) of `-` (klopt niet) voor de
-titeldata in het geheugen, de laadbuffer tegen het bestand `L<n>`, en het uitgepakte beeld op `$a000`
+titeldata in het geheugen, de laadbuffer tegen het levelbestand, en het uitgepakte beeld op `$a000`
 (bij een laadfout tegen het titelbeeld), en als laatste het aantal sectoren dat kapot overkwam. De
 verwachte sommen rekent de assembler uit de bestanden in `data/lumen/`. In VICE: `E0S1B0 T+L+K+0`
 (snelle drive), `E0S0B1 T+L+K+0` (echte 1541), `E1S1B0 T+L-K+0` (geen diskette), met `KAPOTTESOM`
@@ -432,6 +465,22 @@ tekstbestand schrijft GitHub zelf een lijstje van de commits. Kick Assembler 5.1
 byte voor byte dezelfde `lumen.prg` en `lumen.d64` (nagegaan op 8 dec 2026).
 
 ## Getest (VICE 3.10, en sinds 9 dec 2026 VICE 3.9 op Windows)
+
+Twaalf levels met elk een eigen monster (12 dec 2026, VICE 3.9 op Windows):
+
+- Checker 0 fouten en 0 waarschuwingen, assembler 0 fouten; het programma loopt tot `$4cf7`, de drivecode
+  nog steeds tot `$06f7` (alleen andere constanten). Op de diskette `LA`..`LL`, 391 blokken vrij.
+- Vier nieuwe beelden (noorderlicht, burcht, waterval, ballonnen); de oude acht zijn niet opnieuw
+  gerenderd (numpy op Windows geeft net andere bytes), alleen het monster kwam erachter.
+- `alle` met de snelle drive en met de echte 1541-emulatie 12/12: elk levelbestand byte voor byte gelijk,
+  en daarna de twee vormen van het monster op `$c440` en zijn drie kleuren in de VIC (nieuwe controle
+  `monster_goed`). Met de snellader 1,4–3,0 s per level.
+- Echte 1541: `terugval` 5/5, `topscore` 13/13 (`LUMEN HI` nu op plek 13 van de tabel). Snelle drive:
+  `topscore` 11/11.
+- `standaard` 5/5, `overgang` helemaal door, `groot` (`vultijd` 20), `jager` 5/5, `prisma` 8/8 (één run
+  7/8: bij stap 5 kwam het leven er wel bij, maar de test zag de melding niet; twee keer opnieuw 8/8),
+  `spoor` op level 9, 10, 11 en 12 elk 8/8. `level_halen` zet nu ook `levelbcd`, zodat de HUD het goede
+  level toont.
 
 De C64 Ultimate: snellader met controlebyte, en de split zonder knipperen (9 dec 2026, VICE 3.9):
 
