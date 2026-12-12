@@ -5,7 +5,7 @@ Pakt titel.lz en l1.prg..l12.prg uit (dezelfde LZ als lz_uitpak in src/scherm.as
 C64 ze toont: multicolor-bitmap, 23 tekenrijen, achtergrond zwart. De vierde stroom van elk levelbestand is
 het monster van dat level (twee vormen, multicolor-sprite, 2x vergroot), met de kleuren uit monsterkleur.bin.
 
-    python3 tools/readmebeelden.py      # docs/beelden/titel.png, levels.png en monsters.png
+    python3 tools/readmebeelden.py      # docs/beelden/titel.png, levels.png, monsters.png, levelNN.png, monsterNN.png
 """
 import sys
 from pathlib import Path
@@ -103,7 +103,14 @@ def main():
             monster(n + 1)
     Image.fromarray(plaat).resize((plaat.shape[1] * 2, plaat.shape[0] * 2), Image.NEAREST).save(
         uit / "monsters.png", optimize=True)
-    print("klaar:", uit / "titel.png", uit / "levels.png", uit / "monsters.png")
+    # per level een eigen beeld en monster, voor de tabel in README.md
+    for n in range(1, AANTAL + 1):
+        b = beeld(ROOT / "data" / "lumen" / f"l{n}.prg")
+        Image.fromarray(b).resize((640, 368), Image.NEAREST).save(uit / f"level{n:02d}.png", optimize=True)
+        m = monster(n)
+        Image.fromarray(m).resize((m.shape[1] * 2, m.shape[0] * 2), Image.NEAREST).save(
+            uit / f"monster{n:02d}.png", optimize=True)
+    print("klaar:", uit / "titel.png", uit / "levels.png", uit / "monsters.png", "en level/monster01..12.png")
 
 
 if __name__ == "__main__":

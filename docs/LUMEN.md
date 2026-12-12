@@ -391,7 +391,8 @@ eerste acht zoals ze waren, level 9–12 iets sneller (kern 7, 8, 8, 8).
 | `tools/lettertype.py` | het eigen font (64 tekens) en een voorbeeldplaatje met de kleurverlopen |
 | `tools/speeltest.py` | start een kopie van de diskette in VICE, speelt via de testbyte `testinv` en maakt screenshots |
 | `tools/c64run.py` | VICE starten zonder venster, met de monitor op afstand; `speeltest.py` bouwt erop |
-| `tools/readmebeelden.py` | de titel, de twaalf levelbeelden en de monsters voor de README (`docs/beelden/`), uit dezelfde bestanden als het spel |
+| `tools/readmebeelden.py` | de titel, de twaalf levelbeelden en de monsters (samen en elk apart) voor de README (`docs/beelden/`), uit dezelfde bestanden als het spel |
+| `tools/readmegif.py` | de geanimeerde opname voor de README (`docs/beelden/spel.gif`): speelt level 9 in VICE met vaste snijlijnen tot LEVEL CLEAR, een schermfoto per twee stappen |
 | `src/diag.asm` | alleen met `-define DIAG`: wat het laden van een level deed, in de HUD |
 | `c64beeld.py` | C64-palet en kleurafstanden (Lab) voor de beeldgereedschappen |
 | `build.sh` | syntax-check (als de checker er is) en Kick Assembler → `build/lumen.prg` + `build/lumen.d64` |
@@ -420,7 +421,8 @@ ECHTEDRIVE=1 python3 tools/speeltest.py --scenario topscore   # met de snellader
 ./build.sh lumen.asm -define KLEINESTAPEL         # stapel van de vulling 4 groot: test vl_herstel
 ./build.sh lumen.asm -define DIAG                 # na het laden van een level in de HUD: wat het laden deed (src/diag.asm)
 ./build.sh lumen.asm -define DIAG -define KAPOTTESOM   # de drive stuurt een foute controlebyte: test de terugval
-python3 tools/readmebeelden.py                    # docs/beelden/titel.png, levels.png en monsters.png voor de README
+python3 tools/readmebeelden.py                    # docs/beelden/: titel, levels, monsters, levelNN, monsterNN
+python3 tools/readmegif.py                        # docs/beelden/spel.gif (VICE, ongeveer 3 minuten)
 ```
 
 **De testversie `DIAG`** zet na het laden van een level 14 tekens op de plek van `GOAL 75%`:
@@ -465,6 +467,11 @@ tekstbestand schrijft GitHub zelf een lijstje van de commits. Kick Assembler 5.1
 byte voor byte dezelfde `lumen.prg` en `lumen.d64` (nagegaan op 8 dec 2026).
 
 ## Getest (VICE 3.10, en sinds 9 dec 2026 VICE 3.9 op Windows)
+
+Nieuwe README voor v0.3.0 (12 dec 2026, VICE 3.9 op Windows): `tools/readmegif.py` speelt level 9 van de
+gebouwde diskette (LA en LI byte voor byte goed geladen, monster goed) met vaste snijlijnen tot 73 % en dan
+met het laatste vakje tot LEVEL CLEAR, zonder een leven te verliezen; 289 schermfoto's, `spel.gif` 112 KB.
+`tools/readmebeelden.py` geeft dezelfde titel-, levels- en monsterplaat als eerst, plus de losse beelden.
 
 Twaalf levels met elk een eigen monster (12 dec 2026, VICE 3.9 op Windows):
 
