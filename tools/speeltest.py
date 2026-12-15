@@ -52,11 +52,15 @@ class Spel:
             d64 = self.kopie = self.uit / f"lumen-{os.getpid()}.d64"
             shutil.copyfile(ROOT / "build" / "lumen.d64", d64)
         drive = ["-drive8truedrive"] if os.environ.get("ECHTEDRIVE") else ["+drive8truedrive", c64run.trap_optie()]
+        # TWEEDEDRIVE=1541 (of 1581): nog een echte drive op de bus, apparaat 9 zonder diskette. Die reageert
+        # ook op ATN, dus hij stoort een snellader die met ATN de maat geeft (zoals drive B van een Ultimate).
+        if os.environ.get("TWEEDEDRIVE"):
+            drive += ["-drive9type", os.environ["TWEEDEDRIVE"], "-drive9truedrive"]
         self.vice = c64run.start_vice(
             [c64run.VICE, "-default", "+sound", "-logfile", str(ROOT / "vice.log"), "-remotemonitor",
              "-remotemonitoraddress", f"ip4://127.0.0.1:{port}"] + drive +
             ["-autostart", str(d64)], stdout=log, stderr=log)
-        c64run.waakhond(self.vice.pid, 300)
+        c64run.waakhond(self.vice.pid, 600)
         time.sleep(6)
         self.mon = c64run.Monitor(port)
         self.n = 0
@@ -456,6 +460,18 @@ def terugval(spel):
     start_level(spel)
     goed += geladen(spel, 5, " (gewoon)")
     print(f"{goed} van de 5 levels goed geladen")
+
+
+def blijfthangen(spel):
+    """ECHTEDRIVE=1: de 1541 wacht nog in de drivecode op een C64 die het heeft opgegeven (DATA laag). De
+    volgende KERNAL-aanroep (ATN) moet hem daaruit halen; level 1 laadt dan gewoon."""
+    spel.beelden(60)
+    # alsof de DOS d_start net met M-E aanriep: het terugkeeradres is de wachtlus van de DOS ($ebe7)
+    spel.mon.run(["device 8:", "> 0142 e6 eb", "r sp = 41", f"r pc = {spel.sym['d_start']:04x}", "device c:"])
+    spel.beelden(150)
+    print("1541 wacht:", spel.mon.run(["device 8:", "r", "device c:"]).strip().splitlines()[-2:])
+    start_level(spel)
+    print(f"level 1: {'goed' if geladen(spel, 1) else 'FOUT'}")
 
 
 # ---- het scherm beeldpunt voor beeldpunt nalezen (scenario spoor) --------------------------------------
@@ -1250,7 +1266,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--uit", default=str(ROOT / "build" / "test"))
     ap.add_argument("--level", type=int, default=1, help="scenario spoor: op dit level (1-12)")
-    ap.add_argument("--scenario", default="standaard", choices=["standaard", "overgang", "groot", "laden", "alle", "terugval", "spoor",
+    ap.add_argument("--scenario", default="standaard", choices=["standaard", "overgang", "groot", "laden", "alle", "terugval", "blijfthangen", "spoor",
                                                          "jager", "prisma", "topscore"])
     a = ap.parse_args()
     if a.scenario == "topscore":                       # start VICE zelf vier keer, met een eigen diskette
@@ -1259,7 +1275,7 @@ def main():
     spel = Spel(a.uit)
     try:
         {"standaard": standaard, "overgang": overgang, "groot": groot, "laden": laden, "alle": alle,
-         "terugval": terugval, "spoor": lambda s: spoor(s, a.level), "jager": jager, "prisma": prisma}[a.scenario](spel)
+         "terugval": terugval, "blijfthangen": blijfthangen, "spoor": lambda s: spoor(s, a.level), "jager": jager, "prisma": prisma}[a.scenario](spel)
     finally:
         spel.stop()
 

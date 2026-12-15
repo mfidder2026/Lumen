@@ -7,10 +7,13 @@
 //
 // Snellader: met de KERNAL gaat een stukje code naar het geheugen van de 1541 (M-W) en wordt gestart
 // (M-E). Die code zoekt het bestand in de directory, leest de sectoren met de jobqueue van de DOS en
-// stuurt ze twee bits tegelijk over CLK en DATA; de C64 geeft de maat aan met ATN. Omdat de 1541
-// op elke ATN-wissel binnen 13 cycli antwoordt en de C64 pas 20 cycli later kijkt, maken badlines niets
-// uit (die maken de C64 alleen trager). Draait er geen drivecode (geen 1541, of de virtuele drive van
-// een emulator), dan laadt de KERNAL zoals vroeger; dat onthoudt het spel voor de volgende levels.
+// stuurt ze bit voor bit over DATA; de C64 geeft de maat aan met CLK. ATN blijft de hele tijd los: op ATN
+// reageren alle apparaten op de bus (een tweede drive, Software IEC van een Ultimate), en die trekken dan
+// zelf aan DATA. De 1541 antwoordt binnen ~22 cycli op elke CLK-wissel en de C64 kijkt pas na 32; maten
+// doen er niet toe, dus badlines ook niet (die maken de C64 alleen trager). Trekt de C64 toch aan ATN (hij
+// gaf het op en gaat met de KERNAL verder), dan stopt de drivecode en neemt de DOS het over. Draait er
+// geen drivecode (geen 1541, of de virtuele drive van een emulator), dan laadt de KERNAL zoals vroeger;
+// dat onthoudt het spel voor de volgende levels.
 //
 // Het beeld blijft aan: het vorige beeld blijft staan en onderin staat "LOADING LEVEL n". Zonder
 // IRQ kan er geen splitsing bitmap/tekst zijn (de KERNAL houdt interrupts tijdens elke byte tegen), dus
@@ -44,14 +47,10 @@
 .label d_tabel  = $0400                    // D_TABLEN bytes
 .label d_ier    = $0400 + D_TABLEN
 .label d_poging = $0400 + D_TABLEN + 1
+.label d_byte   = $0400 + D_TABLEN + 2
+.label d_teller = $0400 + D_TABLEN + 3
+.label d_sp     = $0400 + D_TABLEN + 4
 .const MERK2 = $55
-.function paar(p) {                        // twee bits -> $1800 (een 0-bit = lijn laag trekken)
-        .var v = 0
-        .if ((p & 2) == 0) .eval v = v | %00000010
-        .if ((p & 1) == 0) .eval v = v | %00001000
-        .return v
-}
-
 // A = level 1..12: bestand "LA".."LL" naar LAADBUF. C = 1: mislukt.
 laad_schijf: {
         clc
@@ -179,8 +178,8 @@ schijf_voorbereiden: {
 }
 
 // ---- snellader: C64-kant ----------------------------------------------------------------------
-.const ATN_AAN = %00001000                 // $dd00: ATN laag; VIC-bank 3 (bit 0-1 = 0); CLK/DATA los
-.const ATN_UIT = %00000000
+.const CLK_LAAG = %00010000                // $dd00: CLK laag; VIC-bank 3 (bit 0-1 = 0); ATN/DATA los
+.const BUS_LOS  = %00000000
 .const BUS_BEZIG = $80                     // ($dd00 & $c0): CLK laag, DATA hoog = de 1541 leest
 .const BUS_KLAAR = $40                     // CLK hoog, DATA laag = er staat een sector klaar
 
@@ -240,7 +239,7 @@ gestart:
         sta $01
         lda $dd00
         sta ddbewaar
-        lda #ATN_UIT
+        lda #BUS_LOS
         sta $dd00
         lda #BUS_BEZIG                     // draait de drivecode? die meldt zich meteen als bezig
         ldx #1
@@ -295,7 +294,17 @@ tbyte:  jsr ontvang
         iny
         cpy #D_TABLEN
         bne tbyte
-        ldx #100                           // de 1541 laat na de laatste byte nog 150 cycli het laatste
+        jsr ontvang                        // de controlebyte: de EOR van de tabel
+tsom:   eor ts_tabel - 1, y
+        dey
+        bne tsom
+        tax
+        beq tgoed
+        sty ts_tabel + D_HIPLEK            // kapot: de tabel niet geloven, en voortaan de KERNAL
+        inc geensnel
+        lda #2
+        jmp terug
+tgoed:  ldx #100                           // de 1541 laat na de laatste byte nog 150 cycli het laatste
 wacht:  dex                                // bitpaar staan (dat kan op 'klaar' lijken): eerst 500 cycli
         bne wacht                          // wachten tot hij weer 'bezig' meldt
         lda naam + 1
@@ -429,84 +438,28 @@ gezien: clc
         rts
 }
 
-// Eén byte van de 1541: vier keer ATN wisselen en na 20 cycli twee bits lezen (DATA = bit 7,
-// CLK = bit 6). De 1541 stuurt eerst bit 1-0, dan 3-2, 5-4, 7-6. De cycli staan erbij: niet inkorten.
+// Eén byte van de 1541, bit 0 eerst: acht keer CLK wisselen (aan bij bit 0, 2, 4, 6) en 32 cycli later DATA
+// lezen. Het wachten vooraf geeft de 1541 tijd om de volgende byte te pakken. De cycli staan erbij: niet
+// inkorten. Gebruikt X; Y blijft.
 ontvang: {
-        lda #ATN_AAN                       // 2
-        sta $dd00                          // 4   wissel 1 (t = 0)
-        nop                                // 24
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        lda $dd00                          // 4   t = 28
-        and #$c0                           // 2   (bit 3 is hier de eigen ATN-uitgang)
-        lsr                                // 2
-        lsr                                // 2
-        sta tmp2                           // 3
-        lda #ATN_UIT                       // 2
-        sta $dd00                          // 4   wissel 2 (t = 43)
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        lda $dd00                          // 4   t = 71
-        ora tmp2                           // 3
-        lsr                                // 2
-        lsr                                // 2
-        sta tmp2                           // 3
-        lda #ATN_AAN                       // 2
-        sta $dd00                          // 4   wissel 3 (t = 87)
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        lda $dd00                          // 4   t = 115
-        and #$c0                           // 2
-        ora tmp2                           // 3
-        lsr                                // 2
-        lsr                                // 2
-        sta tmp2                           // 3
-        lda #ATN_UIT                       // 2
-        sta $dd00                          // 4   wissel 4 (t = 133)
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        nop
-        lda $dd00                          // 4   t = 161
-        ora tmp2                           // 3
+        ldx #6                             // 30  (de 1541 heeft ~55 cycli nodig, de C64 is ~75 + 30 bezig)
+even:   dex
+        bne even
+        ldx #4
+lus:    Bit(CLK_LAAG)
+        Bit(BUS_LOS)
+        dex
+        bne lus
+        lda tmp2
         rts
+}
+.macro Bit(clk) {
+        lda #clk                           // 2
+        sta $dd00                          // 4   de wissel (t = 0)
+        .fill 14, $ea                      // 28  nop
+        lda $dd00                          // 4   t = 32: DATA = bit 7
+        asl                                // 2
+        ror tmp2                           // 5
 }
 
 // De drivecode (tot d_upload) in blokken van 32 bytes naar de 1541 (M-W) en starten (M-E).
@@ -620,8 +573,7 @@ uit:    rts
 }
 
 // Bij "level gehaald" (motor_vooruit in lumen.asm): de motor van de 1541 alvast laten aanlopen en de kop
-// op het spoor van het volgende level zetten (X = level 0..7; 8 = LUMEN HI, bij game over voor het
-// bewaren van de topscore). Het laden slaat dan de ~1 s aanloop over;
+// op het spoor van het volgende level zetten (X = level 0..11). Het laden slaat dan de ~1 s aanloop over;
 // de 1541 laat de motor na een job nog ~3,8 s draaien. Staat onze drivecode niet (meer) in de 1541, dan
 // gebeurt er niets (en laadt laad_schijf straks de hele code opnieuw). Alleen met de raster-IRQ aan.
 //
@@ -814,9 +766,8 @@ weg:    jsr UNLSN
 }
 
 // ---- snellader: de code in de 1541 ($0500-$06ff, buffer 2 en 3) ---------------------------------
-// VIA1 $1800: bit 1 DATA uit, bit 3 CLK uit (1 = lijn laag), bit 4 ATNA, bit 7 ATN in (1 = laag).
-// Zolang ATN laag is en ATNA 0, trekt de 1541 DATA zelf laag; daarom zet elke schrijfactie tijdens
-// het sturen ATNA gelijk aan de ATN-stand die er op dat moment hoort.
+// VIA1 $1800: bit 1 DATA uit, bit 2 CLK in, bit 3 CLK uit, bit 7 ATN in (steeds 1 = lijn laag).
+// Bit 4 (ATNA) blijft 0: trekt de C64 aan ATN, dan houdt de 1541 DATA vanzelf laag tot de DOS antwoordt.
 
 drivecode:
 .pseudopc DRIVECODE {
@@ -828,6 +779,8 @@ d_start:
         sta $180e
         lda #D_BEZIG
         sta $1800
+        tsx                                // voor d_weg: hier komen we uit elke diepte terug
+        stx d_sp
         cli                                // loopt de zoekjob van d_motor nog? eerst laten afmaken
 d_vrij: lda $00                            // (alleen de controller-IRQ loopt, ATN staat uit)
         bmi d_vrij
@@ -912,7 +865,13 @@ d_verder:
         sta $07
         jmp d_dir
 d_gezocht:
-        lda #D_KLAAR                       // de tabel naar de C64 (status 1 + D_TABLEN bytes)
+        ldx #D_TABLEN                      // de controlebyte (EOR) van de tabel
+        lda #0
+d_ts:   eor d_tabel - 1, x
+        dex
+        bne d_ts
+        pha
+        lda #D_KLAAR                       // de tabel naar de C64 (status 1 + D_TABLEN bytes + controle)
         sta $1800
         lda #1
         jsr d_stuur
@@ -922,6 +881,8 @@ d_tab:  lda d_tabel, x
         inx
         cpx #D_TABLEN
         bne d_tab
+        pla
+        jsr d_stuur
         jsr d_pauze
         lda #D_BEZIG
         sta $1800
@@ -976,15 +937,19 @@ d_fout: lda #D_KLAAR
         lda #$ff                           // status: mislukt
         jsr d_stuur
 d_eind: jsr d_pauze
-        lda #0
+d_uit:  lda #0
         sta $1800                          // bus vrij
-        lda #$7f
-        sta $180d                          // ATN-vlaggen van het sturen wissen
         lda d_ier
         ora #$80
         sta $180e
         cli
         rts                                // terug naar de DOS; de code blijft staan voor de volgende keer
+
+// de C64 trekt aan ATN terwijl wij nog wilden sturen: hij wacht niet meer op ons en begint met de KERNAL.
+// Meteen stoppen; de ATN-vlag van VIA1 staat nog, dus de DOS handelt deze ATN zelf af.
+d_weg:  ldx d_sp
+        txs
+        jmp d_uit
 
 // tweede ingang (M-E d_motor, spoor): de motor alvast laten aanlopen. Het spoor staat achter het adres
 // in de commandobuffer van de DOS ($0200 = "M-E", lo, hi, spoor). Alleen een zoekjob in de wachtrij:
@@ -1001,7 +966,7 @@ d_m1:   sta $06
         sta $00
         rts
 
-// na de laatste byte: de C64 leest het laatste paar uiterlijk ~80 cycli na zijn ATN-wissel (badline,
+// na de laatste byte: de C64 leest het laatste paar uiterlijk ~80 cycli na zijn CLK-wissel (badline,
 // NMI); pas daarna mag de bus iets anders laten zien
 d_pauze:
         ldy #30                            // 30 x 5 cycli
@@ -1038,37 +1003,35 @@ d_wacht:
         sei
         rts
 
-// A naar de C64: per ATN-wissel twee bits; ATNA volgt ATN (aan bij wissel 1 en 3)
+// A naar de C64, bit 0 eerst: per CLK-wissel een bit op DATA (X blijft). Y klaarzetten, dan wachten:
+// uiterlijk 11 + 10 cycli na de wissel staat het bit er.
 d_stuur:
-        pha                                // 3
-        and #$0f                           // 2
-        tay                                // 2
-        lda d_paara, y                     // 4   bit 1-0
-d_w1:   bit $1800                          // 4
-        bpl d_w1                           // 2/3
-        sta $1800                          // 4   uiterlijk 13 cycli na de wissel
-        lda d_paarb, y                     // 4   bit 3-2
-d_w2:   bit $1800
-        bmi d_w2
-        sta $1800
-        pla                                // 4
-        lsr                                // 8
-        lsr
-        lsr
-        lsr
-        tay                                // 2
-        lda d_paara, y                     // 4   bit 5-4
-d_w3:   bit $1800
-        bpl d_w3
-        sta $1800
-        lda d_paarb, y                     // bit 7-6
-d_w4:   bit $1800
-        bmi d_w4
-        sta $1800
+        eor #$ff                           // een 0-bit = DATA laag trekken (bit 1 van $1800)
+        sta d_byte
+        lda #4
+        sta d_teller
+d_s:    ldy #0
+        lsr d_byte
+        bcc d_w1
+        ldy #%00000010
+d_w1:   lda $1800                          // 4   bit 2 = CLK (1 = laag), bit 7 = ATN
+        bmi d_weg                          // 2
+        and #%00000100                     // 2
+        beq d_w1                           // 3/2
+        sty $1800                          // 4
+        ldy #0
+        lsr d_byte
+        bcc d_w2
+        ldy #%00000010
+d_w2:   lda $1800
+        bmi d_weg
+        and #%00000100
+        bne d_w2
+        sty $1800
+        dec d_teller
+        bne d_s
         rts
 
-d_paara:  .fill 16, paar(i & 3) | %00010000
-d_paarb:  .fill 16, paar((i >> 2) & 3)
 d_cijfer: .byte $41                        // parameters van de C64 (M-W, drie bytes achter elkaar):
 d_spoor:  .byte 0                          //   het levelcijfer en spoor/sector van het bestand
 d_sec:    .byte 0                          //   (spoor 0 = onbekend: zoek in de directory)

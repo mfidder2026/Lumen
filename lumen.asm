@@ -17,26 +17,24 @@
 #import "src/opstart.asm"
 
 // diskette: het laadscherm, het programma + de twaalf levelbeelden (tools/maakkunst.py) -> build/lumen.d64
-// De levels staan met interleave 12: de snellader (src/schijf.asm) is ~0,1 s bezig met een sector
-// (lezen, overdragen, volgende job); met 10 net te kort, dan kost elke sector een extra omwenteling.
-// Het programma ook: L1 begint in de sectoren die het op zijn laatste spoor overlaat, en na interleave 10
-// lagen die zo dat de snellader daar twee keer bijna een omwenteling wachtte. De KERNAL laadt het
-// programma even snel met 12 als met 10 (gemeten: 42 s C64-tijd vanaf autostart).
+// De levels staan met interleave 20: de snellader (src/schijf.asm) is ~0,18 s bezig met een sector (lezen,
+// bit voor bit overdragen, volgende job). Met 12 t/m 18 was dat net te kort en kostte elke sector een extra
+// omwenteling (gemeten: 4-8 s per level, met 20 2,5-5 s). Het programma laadt met de KERNAL: 12.
 .disk [filename="build/lumen.d64", name="LUMEN", id="26"] {
         [name="LUMEN", type="prg", segments="Opstart"],          // het laadscherm (src/opstart.asm)
         [name="LUMEN GAME", type="prg", interleave=12, segments="Default"],
-        [name="LA", type="prg", interleave=12, prgFiles="data/lumen/l1.prg"],
-        [name="LB", type="prg", interleave=12, prgFiles="data/lumen/l2.prg"],
-        [name="LC", type="prg", interleave=12, prgFiles="data/lumen/l3.prg"],
-        [name="LD", type="prg", interleave=12, prgFiles="data/lumen/l4.prg"],
-        [name="LE", type="prg", interleave=12, prgFiles="data/lumen/l5.prg"],
-        [name="LF", type="prg", interleave=12, prgFiles="data/lumen/l6.prg"],
-        [name="LG", type="prg", interleave=12, prgFiles="data/lumen/l7.prg"],
-        [name="LH", type="prg", interleave=12, prgFiles="data/lumen/l8.prg"],
-        [name="LI", type="prg", interleave=12, prgFiles="data/lumen/l9.prg"],
-        [name="LJ", type="prg", interleave=12, prgFiles="data/lumen/l10.prg"],
-        [name="LK", type="prg", interleave=12, prgFiles="data/lumen/l11.prg"],
-        [name="LL", type="prg", interleave=12, prgFiles="data/lumen/l12.prg"],
+        [name="LA", type="prg", interleave=20, prgFiles="data/lumen/l1.prg"],
+        [name="LB", type="prg", interleave=20, prgFiles="data/lumen/l2.prg"],
+        [name="LC", type="prg", interleave=20, prgFiles="data/lumen/l3.prg"],
+        [name="LD", type="prg", interleave=20, prgFiles="data/lumen/l4.prg"],
+        [name="LE", type="prg", interleave=20, prgFiles="data/lumen/l5.prg"],
+        [name="LF", type="prg", interleave=20, prgFiles="data/lumen/l6.prg"],
+        [name="LG", type="prg", interleave=20, prgFiles="data/lumen/l7.prg"],
+        [name="LH", type="prg", interleave=20, prgFiles="data/lumen/l8.prg"],
+        [name="LI", type="prg", interleave=20, prgFiles="data/lumen/l9.prg"],
+        [name="LJ", type="prg", interleave=20, prgFiles="data/lumen/l10.prg"],
+        [name="LK", type="prg", interleave=20, prgFiles="data/lumen/l11.prg"],
+        [name="LL", type="prg", interleave=20, prgFiles="data/lumen/l12.prg"],
 }
 
 BasicUpstart2(start)
@@ -531,10 +529,6 @@ game_over: {
         lda hinieuw
         beq naar_titel
         jsr naam_invoer                    // de naam bij de nieuwe plek
-        ldx #AANTAL_LEVELS                 // straks bewaren: de motor alvast aan en de kop op het spoor
-        jsr schijf_vooruit                 // van LUMEN HI (nog onbekend: de directory, ook goed)
-        lda #VOORUIT
-        jsr wacht_n
         jsr hi_bewaren                     // op de schijf ("SAVING HI-SCORE")
         inc hinieuw                        // 2: bewaren gedaan (de testdriver wacht hierop)
 naar_titel:

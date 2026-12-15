@@ -163,7 +163,7 @@ randcellen (`is_rand`); in het donker en op de snijlijn komt hij niet.
 
 | Adres | Inhoud |
 |---|---|
-| `$0801–$4fee` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
+| `$0801–$4fca` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
 | `$5000–$79ff` | laadbuffer: het levelbeeld zoals het van de schijf komt |
 | `$7a00–$7d97` | kleur-RAM van het beeld (`KLEURKOPIE`), om onder de snijlijn terug te zetten |
 | `$7e00–$7fff` | de lijn: kolommen en rijen (max. 250 cellen) |
@@ -230,7 +230,7 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
 ### De snellader
 
 1. **Bij het opstarten** (`schijf_voorbereiden`, beeld en interrupts nog uit) stuurt de C64 de drivecode
-   (489 bytes, `M-W` in blokken van 32) naar `$0500` in de 1541 en start die met `M-E`, nog via de
+   (495 bytes, `M-W` in blokken van 32) naar `$0500` in de 1541 en start die met `M-E`, nog via de
    KERNAL. Die code leest de hele directory en stuurt spoor en sector van `LA`..`LL` terug (`ts_tabel`),
    en van `LUMEN HI` (zie "De topscore op de schijf").
    De motor draait dan nog van het laden van LUMEN; het scherm blijft ~1,5 s langer zwart.
@@ -245,24 +245,29 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
    diskette), dan zoekt hij toch in de directory en stuurt een nieuwe tabel mee. Mislukt een sector, dan
    leest eerst een zoekjob (`$B0`) de ID van de schijf uit een sectorkop en neemt de 1541 die over
    (`$16/$17` → `$12/$13`): na een reset van de 1541 staat daar 0 en weigert hij elke sector.
-4. Per blok: *klaar* (DATA laag) en een statusbyte: 0 = er volgt een sector (256 bytes en een
-   controlebyte, zie hieronder), 1 = de tabel (18 bytes), `$ff` = niet gevonden of leesfout. Elke byte
-   gaat in vier keer twee bits over DATA en CLK; de C64 geeft de maat met ATN. De 1541 zet ATNA bij elke
-   schrijfactie gelijk aan de ATN-stand (anders trekt hij DATA zelf laag) en antwoordt uiterlijk 13 cycli
-   na een wissel; de C64 leest pas na 28 cycli (tot 9 dec 2026: 20).
+4. Per blok: *klaar* (DATA laag, CLK los) en een statusbyte: 0 = er volgt een sector (256 bytes en een
+   controlebyte, zie hieronder), 1 = de tabel (26 bytes en een controlebyte), `$ff` = niet gevonden of
+   leesfout. Elke byte gaat **bit voor bit over DATA, en de C64 geeft de maat met CLK** (acht wissels per
+   byte). De 1541 antwoordt uiterlijk ~22 cycli na een wissel; de C64 leest na 32 cycli.
+   **ATN blijft de hele tijd los.** Tot 14 dec 2026 gaf ATN de maat en gingen er twee bits tegelijk over
+   DATA en CLK. Maar op ATN reageren alle apparaten op de bus: een tweede drive trekt dan zelf aan DATA en
+   CLK. In VICE met een tweede 1541 als apparaat 9 ging het daardoor meteen mis (`geensnel` = 1). Op een C64
+   Ultimate kan drive B of Software IEC hetzelfde doen; dat past bij het kapotte level 1 daar (testversie
+   `-define DIAG`: `E0S0B1 T+L-K-`), maar op de Ultimate zelf is het niet nagegaan.
    Badlines maken de C64 alleen trager, dus het scherm mag aan blijven. Na de laatste byte wacht de 1541
-   150 cycli voor hij weer *bezig* meldt: de C64 moet het laatste bitpaar nog kunnen lezen (een badline of
-   NMI kan dat ~80 cycli uitstellen). Zonder die pauze ging 1 op de ~5000 bytes mis, telkens de laatste
-   van een sector. Na de tabel wacht de C64 zelf 500 cycli: dat laatste bitpaar kan op *klaar* lijken.
+   150 cycli voor hij weer *bezig* meldt: de C64 moet het laatste bit nog kunnen lezen (een badline of
+   NMI kan dat ~80 cycli uitstellen). Na de tabel wacht de C64 zelf 500 cycli: het laatste bit kan op
+   *klaar* lijken.
    **Controlebyte:** de drive rekent de EOR van de 256 bytes uit voor hij de sector stuurt en stuurt die
    er direct achteraan. Klopt hij bij de C64 niet, dan telt `slecht` op; de C64 ontvangt de rest van het
-   bestand gewoon (anders blijft de 1541 op de bus wachten), geeft dan `geensnel = 1` en laat de KERNAL het
-   bestand opnieuw laden. Voortaan laadt het spel dan meteen met de KERNAL. Aanleiding: op een C64
-   Ultimate kwam level 1 met de snellader kapot binnen (testversie `-define DIAG`: `E0S0B1 T+L-K-`),
-   terwijl VICE (PAL en NTSC, echte 1541) foutloos laadt. Waarom precies is daar nog niet bekend.
-   De variabelen van de drivecode (`d_tabel`, `d_ier`, `d_poging`) staan nu in buffer 1 (`$0400`): de DOS
-   gebruikt die niet zolang onze code loopt, en ze hoeven niet tot de volgende keer te blijven. Zo was er
-   plek voor de controlebyte; de drivecode eindigt nu op `$06f7`.
+   bestand gewoon, geeft dan `geensnel = 1` en laat de KERNAL het bestand opnieuw laden. Voortaan laadt het
+   spel dan meteen met de KERNAL. De tabel heeft nu ook zo'n controlebyte; klopt die niet, dan meteen de
+   KERNAL.
+   **Afbreken:** geeft de C64 het op terwijl de 1541 nog wil sturen, dan begint hij met de KERNAL en trekt
+   aan ATN. De drivecode ziet dat in elke wachtlus, geeft de bus vrij en stopt (`d_weg`); de DOS handelt
+   die ATN dan zelf af. Eerst bleef de 1541 daar eeuwig wachten, en de KERNAL dus ook op de 1541.
+   De variabelen van de drivecode (`d_tabel`, `d_ier`, `d_poging`, `d_byte`, `d_teller`, `d_sp`) staan in
+   buffer 1 (`$0400`): de DOS gebruikt die niet zolang onze code loopt. De drivecode eindigt op `$06ee`.
 5. De C64 schrijft altijd naar `LAADBUF` en nooit voorbij `$79ff`; na de laatste sector geeft de
    drivecode de bus vrij en keert terug naar de DOS. De code blijft in buffer 2 en 3 staan voor het
    volgende level.
@@ -281,12 +286,10 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
 - **Terugval:** meldt de drive zich niet binnen een seconde als bezig (geen 1541, of VICE zonder echte
   drive-emulatie), dan laadt de KERNAL; `geensnel` onthoudt dat (al vanaf het opstarten). Status `$ff`
   → ook de KERNAL. Blijft de 1541 langer dan 6 s bezig, dan geeft het spel het op (`laadfout`).
-- **Interleave 12:** lezen, overdragen (~40 ms) en de volgende job duren samen iets langer dan 10
-  sectoren; met de gewone interleave 10 kostte elke sector een extra omwenteling. De levels staan daarom
-  met `interleave=12` op de diskette, en het programma ook: L1 begint in de sectoren die het programma op
-  zijn laatste spoor overlaat, en na interleave 10 lagen die zo dat de drive daar twee keer bijna een hele
-  omwenteling wachtte. De KERNAL laadt het programma met 12 even snel (42 s C64-tijd vanaf autostart).
-- **Meting (VICE 3.10, echte 1541-emulatie):** level 2–8 laden in 1,4–2,4 s: de eerste sector is er na
+- **Interleave 20:** lezen, overdragen (~0,12 s) en de volgende job duren samen ~0,18 s, dus 18–19 van de 21
+  sectoren. Met 12 t/m 18 kostte elke sector een extra omwenteling (4–8 s per level), met 19 2,5–5,4 s, met
+  20 2,5–4,9 s (kloktijd van `alle`). Het programma zelf laadt met de KERNAL en staat op 12.
+- **Meting met de oude overdracht (twee bits, ATN; VICE 3.10, echte 1541-emulatie):** level 2–8 laden in 1,4–2,4 s: de eerste sector is er na
   0,1–0,3 s en daarna kost elke sector ~0,12 s. Zonder de vooraf gestarte motor was dat 2,3–3,5 s, met
   ~1,1 s vóór de eerste sector; daarvoor 4,0–5,7 s, en met de KERNAL ongeveer 15 s. Level 1 vanaf de
   titel duurt ~3,4 s (21 sectoren): de motor staat dan meestal stil.
@@ -309,12 +312,12 @@ altijd de bovenste score.
   geeft de uitleg (`TOP FIVE! UP/DOWN, FIRE: YOUR NAME`), de onderste de plek, de naam en de score
   (`3RD  ABC  012340`); het teken dat je kiest knippert. Omhoog/omlaag kiest uit A–Z, punt, streep en
   spatie (vasthouden herhaalt na 18 beelden elke 5), links gaat een teken terug, vuur naar het volgende;
-  na het derde is de naam klaar. Ook klaar na RUN/STOP of 30 s zonder invoer. Daarna de motor van de 1541
-  alvast aan (`schijf_vooruit` met plek 13), `VOORUIT` beelden wachten en bewaren.
+  na het derde is de naam klaar. Ook klaar na RUN/STOP of 30 s zonder invoer. Daarna meteen
+  bewaren.
 - **Titel:** de onderste regel wisselt elke 3 s; eerst drie pagina's van de lijst (`1ST`+`2ND`,
   `3RD`+`4TH`, `5TH`), dan de negen regels uitleg.
-- Kost 663 bytes. Met het laadscherm en de waakhond loopt het programma nu tot `$4fee` (grens `$5000`,
-  nog 18 bytes vrij; `hudbewaar` staat sindsdien op `$9300`, buiten het programma).
+- Kost 663 bytes. Met het laadscherm en de waakhond loopt het programma nu tot `$4fca` (grens `$5000`,
+  nog 53 bytes vrij; `hudbewaar` staat sindsdien op `$9300`, buiten het programma).
 
 ### De topscore op de schijf
 
@@ -327,7 +330,7 @@ altijd de bovenste score.
   eerste keer bewaren gooit het weg en schrijft een nieuw bestand.
 - **Met de snellader** (een 1541): de drivecode leest bij het opstarten toch al de hele directory; hij
   onthoudt ook spoor en sector van `LUMEN HI`, als dertiende plek in de tabel (`d_tabel`/`ts_tabel`, nu
-  26 bytes, na `LA`..`LL`; de drivecode eindigt op `$06f7`, de grens is `$0700`). `hi_laden` (na
+  26 bytes, na `LA`..`LL`; de drivecode eindigt op `$06ee`, de grens is `$0700`). `hi_laden` (na
   `schijf_voorbereiden`) leest het dan als "bestand LM" met de snellader naar `LAADBUF`. Staat het er niet, dan valt er niets te
   lezen.
 - **Bewaren** (`hi_bewaren`, na game over, alleen bij een echt hogere score; RUN/STOP telt niet als game
@@ -360,10 +363,9 @@ altijd de bovenste score.
   en geeft dan een NMI. Met de KERNAL aan gaat die via `$0318` naar `waakhond_af`: ATN/CLK/DATA los, de
   melding weg, `hi_weg` = 3 en door naar de titel (de lijst blijft in het geheugen). De RESTORE-toets geeft
   ook een NMI; die laat `waakhond_af` gewoon lopen.
-- **Motor alvast aan:** bij een plek in de lijst roept `game_over` na het kiezen van de naam
-  `schijf_vooruit` aan met plek 13 en wacht `VOORUIT` beelden: de motor loopt al en de kop staat op het
-  spoor van `LUMEN HI` (nog onbekend: spoor 18, de directory, waar weggooien en `SAVE` toch heen moeten).
-  Tot v0.3.0 stond daar nog plek 9 (van toen er 8 levels waren): de kop ging naar het spoor van level 9.
+- De motor alvast aanzetten (`schijf_vooruit`) doet het spel vóór het bewaren niet meer: dat liet een
+  zoekjob achter in de 1541 waar de DOS niets van weet, net voor die zelf gaat lezen en schrijven. Het
+  scheelde ~1 s.
 - **Meting (VICE 3.10, echte 1541-emulatie, monitor-stopwatch):** bewaren ter plekke 0,92 s (eerst, met
   de KERNAL: 6,4 s; zonder de motor vooraf: 2,2 s). De eerste keer op een nieuwe diskette (weggooien +
   `SAVE` + de tabel opnieuw) 4,4 s. Bij het opstarten kost de topscore 0,35 s (geen bestand: niets);
@@ -477,6 +479,8 @@ python3 tools/speeltest.py --scenario spoor --level 3         # de lijn naast li
 python3 tools/speeltest.py --scenario jager       # de jager: elke stap nagelopen, raken, springen
 python3 tools/speeltest.py --scenario prisma      # het prisma: verschijnen, weg, lont, bevriezen, leven, punten
 python3 tools/speeltest.py --scenario topscore    # topscore bewaren en teruglezen, kapot bestand, beveiligde schijf
+ECHTEDRIVE=1 python3 tools/speeltest.py --scenario blijfthangen   # de 1541 wacht nog op een C64 die het opgaf
+ECHTEDRIVE=1 TWEEDEDRIVE=1541 python3 tools/speeltest.py --scenario alle   # met nog een drive op de bus (ook 1581)
 ECHTEDRIVE=1 python3 tools/speeltest.py --scenario topscore   # met de snellader: lezen als plek 13 van de tabel, ter plekke bewaren
 ./build.sh lumen.asm -define METING               # met tijdstempels in de snellader (zie `alle`)
 ./build.sh lumen.asm -define KLEINESTAPEL         # stapel van de vulling 4 groot: test vl_herstel
@@ -528,6 +532,21 @@ tekstbestand schrijft GitHub zelf een lijstje van de commits. Kick Assembler 5.1
 byte voor byte dezelfde `lumen.prg` en `lumen.d64` (nagegaan op 8 dec 2026).
 
 ## Getest (VICE 3.10, en sinds 9 dec 2026 VICE 3.9 op Windows)
+
+De snellader zonder ATN (15 dec 2026, VICE 3.9 op Windows):
+
+- Checker 0 fouten, assembler 0 fouten; het spel loopt tot `$4fca`.
+- Oorzaak nagebootst: met een tweede 1541 als apparaat 9 (`TWEEDEDRIVE=1541`) viel de oude snellader meteen uit
+  (`geensnel` 1), ook in v0.3.0. Het hangen bij `SAVING HI-SCORE` kwam daar niet mee terug.
+- `alle` 12/12 byte voor byte goed met de snellader: met één 1541, met een tweede 1541 en met een 1581 ernaast.
+- `topscore` 19/19 met een tweede 1541. Met alleen de 1541 eerst 13/19 en bij herhaling 19/19; virtueel 16/17,
+  17/17 en 16/17. Die fouten komen van de testdriver: de monitor van VICE antwoordt soms seconden tot een
+  minuut te laat, en intussen speelt het spel door (een toets te lang vast: naam `S-K` in plaats van `J-K`; of
+  het spel al voorbij voor de score gezet is). Wat het spel bewaarde, klopte steeds met het geheugen.
+- `standaard` 5/5, `terugval` 5/5.
+- Nieuw scenario `blijfthangen`: de 1541 wacht in de drivecode op een C64 die het heeft opgegeven; de volgende
+  KERNAL-aanroep haalt hem eruit en level 1 laadt gewoon, met de snellader.
+- Waakhond opnieuw: 1541 in de monitor vastgezet, na 19,4 s (met het kiezen van de naam) op de titel, `hi_weg` 3.
 
 Het laadscherm en de waakhond bij het bewaren (14 dec 2026, VICE 3.9 op Windows):
 
@@ -810,15 +829,14 @@ Eerder:
   testdriver stuurt alleen de testbyte). Pijltje omhoog + rechts tegelijk leest als omhoog + links: de
   C64 heeft maar één SHIFT voor beide cursortoetsen.
 - Op een C64 Ultimate bleef het scherm zwart bij het opstarten en bleef `SAVING HI-SCORE` hangen
-  (v0.3.0). Het laadscherm laat nu zien waar het is, en het bewaren geeft het na ~17 s op; de oorzaak
-  zelf is niet gevonden (VICE doet het goed). Vermoeden: de 1541 van de Ultimate raakt na de snellader
-  of de zoekjob van `schijf_vooruit` in een toestand waarin hij de bus niet meer vrijgeeft. Nog niet op
-  de Ultimate getest.
-- Op een C64 Ultimate kwam level 1 met de snellader kapot binnen. Nu laadt de C64 later en is er een
-  controlebyte per sector met terugval op de KERNAL, maar of de snellader daar nu goed werkt, of het
-  spel daar terugvalt, is nog niet nagekeken (testversie: `-define DIAG`). Waarom het misging is niet
-  bekend. Niet op een echte C64 met 1541, op een 1571/SD2IEC (die vallen terug op de KERNAL, mits ze zich
-  niet als bezig melden) of op een echte NTSC-machine getest (VICE NTSC: goed).
+  (v0.3.0), en kwam level 1 eerder kapot binnen. Het hangen is in VICE niet nagebootst, ook niet met twee
+  drives. Wel gevonden: een tweede apparaat op de bus maakte de snellader stuk, en de 1541 kon na een
+  mislukte overdracht blijven wachten. Beide zijn opgelost (zie "De snellader"), het laadscherm laat zien
+  waar het is en het bewaren geeft het na ~17 s op. Nog niet op de Ultimate getest.
+- Niet op een echte C64 met 1541, op een 1571/SD2IEC (die vallen terug op de KERNAL, mits ze zich niet als
+  bezig melden) of op een echte NTSC-machine getest (VICE NTSC: goed, met de snellader van voor 15 dec
+  2026).
+- `-define METING` past niet meer in het geheugen (het programma loopt dan de laadbuffer in).
 - Elke actieve sprite op lijn 236 kost de omschakeling naar de HUD een paar cycli; met veel sprites
   tegelijk daar begint letterrij 1 van de bovenste HUD-regel soms een paar tekens later.
 - Level 1 vanaf de titel heeft nog de aanloop van de motor (~0,7 s): op het titelbeeld is niet te

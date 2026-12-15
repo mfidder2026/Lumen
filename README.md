@@ -129,7 +129,7 @@ Haal `lumen-<versie>.d64` bij de [laatste release](../../releases/latest) en sta
 C64 met 1541:
 
 ```bash
-x64sc -autostart lumen-v0.3.0.d64
+x64sc -autostart lumen-v0.4.0.d64
 ```
 
 Start de diskette, niet een losse `.prg`: het spel laadt zijn velden van de schijf (met een eigen
@@ -174,7 +174,7 @@ GitHub Actions bouwt de diskette bij elke push naar `main` (artefact `lumen-d64`
 maakt een release met de diskette erbij; de tekst komt uit `docs/releases/<tag>.md`:
 
 ```bash
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 ## Meer
