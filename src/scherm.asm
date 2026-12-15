@@ -322,7 +322,12 @@ lus:    lda titelrij, x
         jsr bcd_uit
         lda hi
         jsr bcd_uit
-        ldx tekstnr
+        lda tekstnr                        // eerst de vijf beste, dan de uitleg
+        cmp #TOP_PAGINAS
+        bcs uitleg
+        jmp top_pagina
+uitleg: sbc #TOP_PAGINAS
+        tax
         lda tekstlo, x
         sta zp_src
         lda teksthi, x

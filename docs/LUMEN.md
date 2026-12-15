@@ -24,8 +24,11 @@ release (zie "Bouwen en testen").
   staat en je krijgt wat zijn kleur belooft: **lichtblauw** = de kern, de vonken en de jager bevriezen
   5 seconden, **geel** = 5000 punten, **groen** = een leven erbij. Na 10 seconden knippert het weg (zie
   "Het prisma" hieronder).
-- De **topscore** blijft bewaard: na game over met een nieuwe topscore schrijft het spel hem op de
-  diskette (bestand `LUMEN HI`), bij het opstarten leest het hem terug (zie "De topscore op de schijf").
+- De **vijf beste scores** blijven bewaard, elk met een naam van drie tekens. Is je score na game over
+  hoger dan een van de vijf, dan kies je je naam (omhoog/omlaag = teken, links = terug, vuur = volgende;
+  de naam van de vorige keer staat al klaar) en schrijft het spel de lijst op de diskette (bestand
+  `LUMEN HI`). Bij het opstarten leest het hem terug; de titel toont hem om en om met de uitleg (zie
+  "De vijf beste" en "De topscore op de schijf").
 - 12 levels met elk een eigen beeld en een eigen monster in de rol van de kern (zie "De monsters");
   daarna opnieuw, sneller. Per level meer en snellere vonken (hooguit vier) en een snellere jager.
 - Besturing: joystick poort 2, de cursortoetsen (pijltjes) of W A S D, met SPATIE als vuur. P = pauze,
@@ -160,14 +163,15 @@ randcellen (`is_rand`); in het donker en op de snijlijn komt hij niet.
 
 | Adres | Inhoud |
 |---|---|
-| `$0801–$4cf7` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
+| `$0801–$4fee` | programma + drivecode + gecomprimeerd titelbeeld + sprites + font (grens: `$5000`) |
 | `$5000–$79ff` | laadbuffer: het levelbeeld zoals het van de schijf komt |
 | `$7a00–$7d97` | kleur-RAM van het beeld (`KLEURKOPIE`), om onder de snijlijn terug te zetten |
 | `$7e00–$7fff` | de lijn: kolommen en rijen (max. 250 cellen) |
 | `$80ff` | `BEZET`: de buur linksboven van cel (0, 0), voor `is_rand` |
 | `$8100–$8fff` | het veld |
 | `$9000` | `BEZET`: de buur rechtsonder van cel (79, 45), voor `is_rand` |
-| `$9100–$92ff` | stapel van de vulling (rijen, kolommen); `$9300–$9fff` is vrij |
+| `$9100–$92ff` | stapel van de vulling (rijen, kolommen) |
+| `$9300–$934f` | de HUD-regels zolang er een melding staat (`hudbewaar`); `$9350–$9fff` is vrij |
 | `$a000–$bcbf` | het beeld van het huidige level (onder de BASIC-ROM) |
 | `$c000–$c7ff` | scherm, spritepointers, spritevormen (12 van de 16 blokken; blok 1–2 = het monster van het level) |
 | `$c800–$c9ff` | tekenset: het eigen font, omgekeerd |
@@ -176,6 +180,31 @@ randcellen (`is_rand`); in het donker en op de snijlijn komt hij niet.
 
 BASIC en KERNAL staan uit (`$01 = $35`); de IRQ loopt via `$fffe`, het toetsenbord wordt zelf via de
 CIA-matrix gelezen.
+
+## Het laadscherm
+
+`src/opstart.asm`. Het eerste bestand op de diskette heet `LUMEN` (6 blokken), het spel zelf
+`LUMEN GAME` (73 blokken). `LOAD"*",8,1` of "Run" op een C64 Ultimate laadt dus eerst het laadscherm.
+Aanleiding: op een C64 Ultimate bleef het scherm zwart en was niet te zien of er iets gebeurde.
+
+- Het laadscherm staat meteen op de plek waar het spel het zelf gebruikt: VIC-bank 3, tekst op `SCHERM`,
+  het eigen font omgekeerd op `TEKENS`. Een spatie is dan een vol blok in de kleur van het kleur-RAM;
+  daarvan zijn het logo (7 rijen, met een verloop wit-geel-oranje-bruin en een grijze schaduw) en de balk
+  gemaakt. De letters zijn `$d021` (lichtgrijs). Kick Assembler bouwt het scherm uit een tekening in de
+  bron en pakt het in als paren (aantal, waarde).
+- De lader draait op `$7000` (de laadbuffer; het spel komt op `$0801`) en leest `LUMEN GAME` met de
+  KERNAL (`OPEN`/`CHRIN`, byte voor byte). Per blok groeit de balk (32 vakjes); het vakje aan de kop
+  knippert zolang er bytes binnenkomen. Dat werkt met elke drive (1541, Ultimate, SD2IEC) en is even snel
+  als `LOAD`. Gaat het mis (geen apparaat, bestand niet gevonden, een fout midden in het bestand), dan
+  staat er `LOAD ERROR` en wordt de rand rood.
+- Daarna springt de lader naar `start.na_laadscherm`: het spel zet het beeld dan niet uit, en de
+  statusregel zegt wat het doet: `STARTING DRIVE` (`schijf_voorbereiden`), `READING SCORES`
+  (`hi_laden`). Blijft het daar hangen, dan zie je dus waar. Wie `LUMEN GAME` zelf laadt, komt op `start`:
+  beeld uit, zoals vroeger.
+- `snel_laden` telt de sectoren: meer dan `MAXSECTOREN` (50; een level is hooguit 42) kan alleen een
+  overdracht zijn die steeds een volgende sector lijkt te geven (bijvoorbeeld een bus die vast op
+  *klaar* staat). Dan geeft hij het op en laadt het spel voortaan met de KERNAL. Vroeger was die lus
+  zonder grens.
 
 ## Diskette en laden
 
@@ -267,12 +296,35 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
   eerste sector, klaar). Het zet ook per stap van `schijf_vooruit` de rasterlijn van begin en eind, plus
   het aantal IRQ's dat via de KERNAL kwam. `--scenario alle` laat beide zien.
 
+### De vijf beste
+
+`src/toplijst.asm`. De lijst (`toplijst`, 30 bytes) is vijf scores van 3 bytes BCD (laag eerst, de beste
+eerst, `tl_score`) en daarna vijf namen van 3 schermcodes (`tl_naam`, leeg = `...`). `hi` in de HUD is
+altijd de bovenste score.
+
+- **Game over** (`top_plaats`): de score wordt vergeleken met de vijf, van boven af; alleen *hoger* telt
+  (gelijk niet). Vindt hij een plek, dan schuiven de lagere een plek op (de vijfde valt eraf), staat de
+  score op die plek met de naam van de vorige keer (`tl_keus`, eerst `AAA`) en is `hinieuw` 1.
+- Na `GAME OVER` (250 beelden of vuur) kiest de speler de naam (`naam_invoer`): de bovenste HUD-regel
+  geeft de uitleg (`TOP FIVE! UP/DOWN, FIRE: YOUR NAME`), de onderste de plek, de naam en de score
+  (`3RD  ABC  012340`); het teken dat je kiest knippert. Omhoog/omlaag kiest uit A–Z, punt, streep en
+  spatie (vasthouden herhaalt na 18 beelden elke 5), links gaat een teken terug, vuur naar het volgende;
+  na het derde is de naam klaar. Ook klaar na RUN/STOP of 30 s zonder invoer. Daarna de motor van de 1541
+  alvast aan (`schijf_vooruit` met plek 13), `VOORUIT` beelden wachten en bewaren.
+- **Titel:** de onderste regel wisselt elke 3 s; eerst drie pagina's van de lijst (`1ST`+`2ND`,
+  `3RD`+`4TH`, `5TH`), dan de negen regels uitleg.
+- Kost 663 bytes. Met het laadscherm en de waakhond loopt het programma nu tot `$4fee` (grens `$5000`,
+  nog 18 bytes vrij; `hudbewaar` staat sindsdien op `$9300`, buiten het programma).
+
 ### De topscore op de schijf
 
-- Het bestand `LUMEN HI` (PRG, laadadres `$5000`, één sector) bevat 6 bytes: `LH`, de topscore (3 bytes
-  BCD, laag eerst) en een controlebyte (`$5a` EOR de drie scorebytes). Op een nieuwe diskette staat het
-  er niet; dan is de topscore 0. Een record telt alleen als het precies 6 bytes zijn, `LH` en de
-  controlebyte kloppen en elke nibble 0–9 is.
+- Het bestand `LUMEN HI` (PRG, laadadres `$5000`, één sector) bevat 33 bytes: `LT`, de toplijst (30
+  bytes) en een controlebyte (`$5a` EOR de 30 bytes). Op een nieuwe diskette staat het er niet; dan is de
+  lijst leeg. Een record telt alleen als het precies 33 bytes zijn, `LT` en de controlebyte kloppen en
+  elke nibble van de scores 0–9 is.
+- Een bestand van v0.3.0 en eerder (6 bytes: `LH`, de topscore, controlebyte) wordt de bovenste plek met
+  naam `...`. Ter plekke overschrijven gaat daar niet (de kop van de sector is `00 09`, niet `00 24`): de
+  eerste keer bewaren gooit het weg en schrijft een nieuw bestand.
 - **Met de snellader** (een 1541): de drivecode leest bij het opstarten toch al de hele directory; hij
   onthoudt ook spoor en sector van `LUMEN HI`, als dertiende plek in de tabel (`d_tabel`/`ts_tabel`, nu
   26 bytes, na `LA`..`LL`; de drivecode eindigt op `$06f7`, de grens is `$0700`). `hi_laden` (na
@@ -282,8 +334,8 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
   over): `SAVING HI-SCORE` in beeld, op dezelfde manier als `LOADING LEVEL n` (`schijf_begin` en
   `schijf_eind`, die `laad_schijf` ook gebruikt). Weet het spel waar `LUMEN HI` staat, dan overschrijft
   het alleen die sector (`hi_ter_plekke`): kanaal 2 openen als buffer (`#`), de sector lezen (`U1`),
-  nakijken of het echt ons bestand is (`00 09`: geen volgende sector, laatste byte 9; laadadres `$5000`;
-  `LH`), met `B-P 2 4` het record erin en de sector terugschrijven (`U2`). Geen BAM of directory. Staat
+  nakijken of het echt ons bestand is (`00 24`: geen volgende sector, laatste byte 36; laadadres `$5000`;
+  `LT`), met `B-P 2 4` het record erin en de sector terugschrijven (`U2`). Geen BAM of directory. Staat
   daar iets anders (bijvoorbeeld een andere diskette in de drive), dan schrijft het spel daar niets.
 - Anders (nog geen bestand, geen snellader, of de sector was niet van ons): `S0:LUMEN HI` op het
   commandokanaal en het foutkanaal lezen. Begint dat niet met `0` (bijvoorbeeld `26, WRITE PROTECT ON`),
@@ -302,9 +354,16 @@ in plaats van een cijfer: zo blijft de naam twee tekens en vindt de drivecode he
   opnieuw. De plekken van LA..LL blijven goed: die bestanden veranderen niet. Voor de testdriver:
   `hi_hoe` (0 = niets gelezen, 1 = snellader, 2 = KERNAL), `hi_weg` (1 = ter plekke, 2 = weggooien +
   `SAVE`) en `hinieuw` (2 = bewaren gedaan).
-- **Motor alvast aan:** bij een nieuwe topscore roept `game_over` `VOORUIT` beelden voor het einde van
-  `GAME OVER` `schijf_vooruit` aan met plek 13: de motor loopt al en de kop staat op het spoor van
-  `LUMEN HI` (nog onbekend: spoor 18, de directory, waar weggooien en `SAVE` toch heen moeten).
+- **De waakhond** (`waakhond_aan`/`_uit`/`_af`): de KERNAL wacht zonder tijdslimiet tot de 1541 de bus
+  vrijgeeft. Antwoordt de drive niet meer, dan bleef `SAVING HI-SCORE` eeuwig staan (gemeld op een C64
+  Ultimate). Tijdens het bewaren telt CIA 2 nu 255 keer 65536 cycli (~17 s; bewaren duurt hooguit ~9 s)
+  en geeft dan een NMI. Met de KERNAL aan gaat die via `$0318` naar `waakhond_af`: ATN/CLK/DATA los, de
+  melding weg, `hi_weg` = 3 en door naar de titel (de lijst blijft in het geheugen). De RESTORE-toets geeft
+  ook een NMI; die laat `waakhond_af` gewoon lopen.
+- **Motor alvast aan:** bij een plek in de lijst roept `game_over` na het kiezen van de naam
+  `schijf_vooruit` aan met plek 13 en wacht `VOORUIT` beelden: de motor loopt al en de kop staat op het
+  spoor van `LUMEN HI` (nog onbekend: spoor 18, de directory, waar weggooien en `SAVE` toch heen moeten).
+  Tot v0.3.0 stond daar nog plek 9 (van toen er 8 levels waren): de kop ging naar het spoor van level 9.
 - **Meting (VICE 3.10, echte 1541-emulatie, monitor-stopwatch):** bewaren ter plekke 0,92 s (eerst, met
   de KERNAL: 6,4 s; zonder de motor vooraf: 2,2 s). De eerste keer op een nieuwe diskette (weggooien +
   `SAVE` + de tabel opnieuw) 4,4 s. Bij het opstarten kost de topscore 0,35 s (geen bestand: niets);
@@ -375,15 +434,17 @@ eerste acht zoals ze waren, level 9–12 iets sneller (kern 7, 8, 8, 8).
 |---|---|
 | `lumen.asm` | opstart, raster-IRQ, spelverloop (titel, level, dood, level gehaald, game over) |
 | `src/kaart.asm` | geheugenkaart, constanten, zeropage |
+| `src/opstart.asm` | het laadscherm (eerste bestand `LUMEN`): logo, balk en status, laadt `LUMEN GAME` met de KERNAL |
 | `src/veld.asm` | cellen lezen en tekenen, rand, vloedvulling, percentage |
 | `src/speler.asm` | invoer, bewegen, snijden, lont |
 | `src/vijand.asm` | kern en vonken, botsingen, sprites |
 | `src/jager.asm` | de jager over de rand: lopen, raken, springen na een vulling of een leven kwijt |
 | `src/prisma.asm` | het prisma: komen en gaan, pakken na een vulling, bevriezen, de melding in de HUD |
 | `src/scherm.asm` | LZ-decoder, beelden uitpakken (drie stromen), kleur-RAM, HUD |
-| `src/schijf.asm` | een levelbeeld van de diskette laden: snellader (C64- en 1541-kant) met terugval op de KERNAL; de laadmelding; de topscore lezen en bewaren (`LUMEN HI`) |
+| `src/schijf.asm` | een levelbeeld van de diskette laden: snellader (C64- en 1541-kant) met terugval op de KERNAL; de laadmelding; de vijf beste lezen en bewaren (`LUMEN HI`) |
 | `src/geluid.asm` | SID-effecten en drie eigen melodietjes |
 | `src/data.asm` | teksten |
+| `src/toplijst.asm` | de vijf beste scores: een plek na game over, de naam kiezen, de lijst op de titel |
 | `tools/beelden.py` | de negen scènes (vormen, materialen, licht, hemel) en per scène welke kleurladders |
 | `tools/render3d.py` | kleine raymarcher in numpy: afstandsvelden, schaduw, AO, wolken, water, mist |
 | `tools/c64omzet.py` | RGB → multicolor-bitmap: kleurladders, gladstrijken, banden met raster op de overgang, randen |
@@ -467,6 +528,43 @@ tekstbestand schrijft GitHub zelf een lijstje van de commits. Kick Assembler 5.1
 byte voor byte dezelfde `lumen.prg` en `lumen.d64` (nagegaan op 8 dec 2026).
 
 ## Getest (VICE 3.10, en sinds 9 dec 2026 VICE 3.9 op Windows)
+
+Het laadscherm en de waakhond bij het bewaren (14 dec 2026, VICE 3.9 op Windows):
+
+- Checker 0 fouten en 0 waarschuwingen, assembler 0 fouten; het spel loopt tot `$4fee`, het laadscherm
+  `$0801–$0d64` (6 blokken).
+- Echte 1541-emulatie, schermfoto's tijdens het laden: het laadscherm staat er 0,6 s na `RUN`, de balk groeit
+  per blok, na ~45 s `STARTING DRIVE`, ~1,5 s later `READING SCORES`, ~2 s later de titel.
+- `LUMEN GAME` op de diskette hernoemd: `LOAD ERROR` en een rode rand. `LUMEN GAME` rechtstreeks gestart
+  (zonder diskette): beeld uit en dan de titel, zoals vroeger.
+- Waakhond: tijdens het bewaren de 1541 in de monitor vastgezet (DATA laag, eeuwig rondlopen). Na 18,8 s
+  gaat het spel door naar de titel (`hi_weg` 3), met de lijst in het geheugen.
+- Fout gevonden en hersteld: timer B van CIA 2 liep na het bewaren door, en bij het tweede bewaren gaf
+  de vlag die al stond meteen een NMI (het bewaren werd afgebroken). `waakhond_aan` wist de vlaggen nu
+  eerst.
+- `topscore` virtueel 17/17, met de echte 1541-emulatie 19/19 (bewaren 2,0–8,5 s). `standaard` 5/5,
+  `alle` 12/12 (de laatste twee vóór de waakhond; die raakt alleen het bewaren).
+- Niet op een C64 Ultimate getest.
+
+De vijf beste met naam (14 dec 2026, VICE 3.9 op Windows):
+
+- Checker 0 fouten en 0 waarschuwingen, assembler 0 fouten; het programma loopt tot `$4f8e`.
+- Scenario `topscore` (nieuw opgezet voor de lijst): zes keer game over op één diskette (12340 ABC,
+  23450 DEF, 34560 G.H, 20000 J-K op de derde plek, 500 AAA, 600 BBB, waarbij 500 er weer af valt) en
+  een 400 die geen plek krijgt. De naam gaat zoals een speler hem kiest: omhoog, omlaag, vuur. Na elke
+  keer de lijst in het geheugen en `hi` vergeleken, en aan het eind het bestand (33 bytes). Daarna
+  opnieuw opstarten (de lijst van de schijf, de titel toont de drie pagina's), een kapot bestand (lege
+  lijst), een oud bestand van v0.3.0 (`LH`: bovenste plek met naam `...`, bewaren via weggooien + `SAVE`),
+  en een beveiligde diskette (`26`, het bestand blijft zoals het was).
+  - Snelle virtuele drive: 17/17 (drie keer). Een eerdere run gaf 16/17: de test drukte op de knoppen
+    voordat het naamscherm er was; de test wacht nu tot de teller van het naamscherm oploopt.
+  - Echte 1541-emulatie: 19/19 (met ter plekke bewaren in 2,1–2,5 s na de naam, weggooien + `SAVE` +
+    de tabel opnieuw 8,9 s). Een run daarvoor gaf 11/19: bij de derde game over keek de test al naar het
+    resultaat terwijl het spel nog op de naam wachtte, en alles daarna liep een stap achter. Niet
+    opnieuw gezien; de test zet nu ook `hinieuw` op 0 voor elke game over.
+- `standaard` 5/5, `overgang` helemaal door, `alle` 12/12 (snelle drive).
+- Gevonden en opgelost: bij game over zette `schijf_vooruit` de kop nog op plek 9 (level 9) in plaats
+  van plek 13 (`LUMEN HI`).
 
 Nieuwe README voor v0.3.0 (12 dec 2026, VICE 3.9 op Windows): `tools/readmegif.py` speelt level 9 van de
 gebouwde diskette (LA en LI byte voor byte goed geladen, monster goed) met vaste snijlijnen tot 73 % en dan
@@ -711,6 +809,11 @@ Eerder:
 - Het toetsenbord is in een nagebootste matrix getest, niet met echte toetsaanslagen in VICE (de
   testdriver stuurt alleen de testbyte). Pijltje omhoog + rechts tegelijk leest als omhoog + links: de
   C64 heeft maar één SHIFT voor beide cursortoetsen.
+- Op een C64 Ultimate bleef het scherm zwart bij het opstarten en bleef `SAVING HI-SCORE` hangen
+  (v0.3.0). Het laadscherm laat nu zien waar het is, en het bewaren geeft het na ~17 s op; de oorzaak
+  zelf is niet gevonden (VICE doet het goed). Vermoeden: de 1541 van de Ultimate raakt na de snellader
+  of de zoekjob van `schijf_vooruit` in een toestand waarin hij de bus niet meer vrijgeeft. Nog niet op
+  de Ultimate getest.
 - Op een C64 Ultimate kwam level 1 met de snellader kapot binnen. Nu laadt de C64 later en is er een
   controlebyte per sector met terugval op de KERNAL, maar of de snellader daar nu goed werkt, of het
   spel daar terugvalt, is nog niet nagekeken (testversie: `-define DIAG`). Waarom het misging is niet
@@ -734,4 +837,4 @@ Eerder:
 - De drivecode heeft nog 9 bytes over (tot `$0700`); de variabelen staan al in buffer 1.
 - Na bewaren ter plekke stuurt `laad_schijf` bij het volgende level de hele drivecode opnieuw (de DOS
   gebruikte zijn buffers): level 1 duurt dan iets langer (489 bytes met `M-W`; niet apart gemeten).
-- Er is één topscore, zonder naam; geen lijst met de beste vijf.
+- De naam kiezen kan alleen met omhoog/omlaag, niet door letters te typen (W en S sturen ook).

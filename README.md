@@ -1,7 +1,7 @@
 # LUMEN
 
 Een eigen snij-en-claimspel (Qix-genre) voor de Commodore 64, in 6502-assembly met Kick Assembler, PAL.
-Twaalf geschilderde velden, twaalf monsters, en een topscore die op de diskette blijft staan.
+Twaalf geschilderde velden, twaalf monsters, en de vijf beste scores met naam op de diskette.
 
 <p align="center">
   <img src="docs/beelden/spel.gif" width="640" alt="Level 9, noorderlicht: lijnen snijden het donker in tot het hele beeld licht is">
@@ -21,6 +21,8 @@ beeld. Bij 75 % licht is het level gehaald en zie je het hele beeld; elk procent
 - **Het prisma** verschijnt af en toe in het donker. Claim het stuk waar het staat: de vijanden bevriezen,
   je krijgt 5000 punten of een leven erbij, al naar zijn kleur.
 - Na level 12 begint het spel opnieuw bij het eerste veld, maar sneller.
+- Kom je in de **vijf beste**, dan kies je na game over een naam van drie tekens (omhoog/omlaag en vuur).
+  Het spel schrijft de lijst op de diskette en toont hem op het titelscherm.
 
 <p>
   <img src="docs/beelden/spel1.png" width="49%" alt="Level 1: de vuurtoren, 64 % licht">
@@ -131,7 +133,9 @@ x64sc -autostart lumen-v0.3.0.d64
 ```
 
 Start de diskette, niet een losse `.prg`: het spel laadt zijn velden van de schijf (met een eigen
-snellader, en de gewone KERNAL-routines als het niet anders kan) en schrijft er de topscore op.
+snellader, en de gewone KERNAL-routines als het niet anders kan) en schrijft er de topscore op. Op een
+echte C64 laadt `LOAD"*",8,1` en `RUN` eerst een laadscherm met een balk die per blok groeit; daarna laadt
+het spel zelf (zo'n 45 seconden met een gewone 1541).
 
 **Besturing:** joystick in poort 2, de cursortoetsen of W A S D, met SPATIE als vuur. Vuur + richting snijdt
 het donker in. P = pauze, RUN/STOP = terug naar de titel.
@@ -162,7 +166,7 @@ opname uit VICE).
 
 `tools/speeltest.py` start een kopie van de diskette in VICE en speelt het spel via een testbyte, met
 scenario's voor snijden, laden (ook met de echte 1541-emulatie), de snellader, de jager, het prisma en de
-topscore. Zie [docs/LUMEN.md](docs/LUMEN.md#bouwen-en-testen).
+vijf beste scores. Zie [docs/LUMEN.md](docs/LUMEN.md#bouwen-en-testen).
 
 ## Build en release
 

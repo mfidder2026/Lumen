@@ -14,15 +14,17 @@
 .encoding "screencode_upper"
 
 #import "src/kaart.asm"
+#import "src/opstart.asm"
 
-// diskette: het programma + de acht levelbeelden (tools/maakkunst.py) -> build/lumen.d64
+// diskette: het laadscherm, het programma + de twaalf levelbeelden (tools/maakkunst.py) -> build/lumen.d64
 // De levels staan met interleave 12: de snellader (src/schijf.asm) is ~0,1 s bezig met een sector
 // (lezen, overdragen, volgende job); met 10 net te kort, dan kost elke sector een extra omwenteling.
 // Het programma ook: L1 begint in de sectoren die het op zijn laatste spoor overlaat, en na interleave 10
 // lagen die zo dat de snellader daar twee keer bijna een omwenteling wachtte. De KERNAL laadt het
 // programma even snel met 12 als met 10 (gemeten: 42 s C64-tijd vanaf autostart).
 .disk [filename="build/lumen.d64", name="LUMEN", id="26"] {
-        [name="LUMEN", type="prg", interleave=12, segments="Default"],
+        [name="LUMEN", type="prg", segments="Opstart"],          // het laadscherm (src/opstart.asm)
+        [name="LUMEN GAME", type="prg", interleave=12, segments="Default"],
         [name="LA", type="prg", interleave=12, prgFiles="data/lumen/l1.prg"],
         [name="LB", type="prg", interleave=12, prgFiles="data/lumen/l2.prg"],
         [name="LC", type="prg", interleave=12, prgFiles="data/lumen/l3.prg"],
@@ -42,7 +44,14 @@ BasicUpstart2(start)
 *=$0810 "Code"
 
 // ---------------------------------------------------------------- opstart
+// Rechtstreeks gestart (LOAD"LUMEN GAME"): beeld uit. Na het laadscherm (src/opstart.asm) komt het spel
+// binnen op na_laadscherm: dan blijft dat scherm staan en zegt de statusregel wat er gebeurt.
 start: {
+        lda #$0b                           // beeld uit zolang we opbouwen
+        sta $d011
+        lda #0
+        sta $d021
+na_laadscherm:
         sei
         cld
         ldx #$ff
@@ -56,9 +65,6 @@ start: {
         sta $d01a
         sta $d015
         sta $d020
-        sta $d021
-        lda #$0b                           // beeld uit zolang we opbouwen
-        sta $d011
         lda #$35                           // BASIC en KERNAL uit, I/O aan
         sta $01
         // het eigen font (tools/lettertype.py) omgekeerd naar $c800: in de HUD is de letter de
@@ -114,7 +120,11 @@ spr:    lda sprdata, x
         sta rnd
         lda #$5a
         sta rnd + 1
+        ldx #0                             // "STARTING DRIVE"
+        jsr toon_status
         jsr schijf_voorbereiden            // drivecode en spoor/sector van de levels, nu de motor nog draait
+        ldx #16                            // "READING SCORES"
+        jsr toon_status
         jsr hi_laden                       // de topscore van de schijf ("LUMEN HI"), als die er is
         jsr geluid_init
         jsr beeld_uit
@@ -207,6 +217,21 @@ uit:    pla
 
 nmi:    rti
 
+// X = 0 of 16: een regel van statustekst in de statusregel van het laadscherm (zonder laadscherm staat
+// het beeld uit en is het niet te zien; de titel schrijft SCHERM daarna toch over)
+toon_status: {
+        ldy #0
+lus:    lda statustekst, x
+        sta LS_STATUS, y
+        inx
+        iny
+        cpy #16
+        bne lus
+        rts
+}
+statustekst: .text " STARTING DRIVE "
+             .text " READING SCORES "
+
 // het kleurverloop door de HUD-letters (zelfde als VERLOOP_BOVEN/ONDER in tools/lettertype.py).
 // Tekstrij 23 begint op lijn 235, rij 24 op 243; letterrij 0 is leeg (daar valt de badline).
 hudlijn:  .fill 7, SPLITRIJ + 1 + i        // schrijven zodra lijn 236..242 begint: regel 1, letterrij 1-7
@@ -280,7 +305,7 @@ lus:    jsr wacht_beeld
         sta titeltel
         inc tekstnr
         lda tekstnr
-        cmp #AANTAL_TEKSTEN
+        cmp #AANTAL_TEKSTEN + TOP_PAGINAS
         bcc nieuw
         lda #0
         sta tekstnr
@@ -493,49 +518,29 @@ game_over: {
         lda #0
         sta $d015
         sta hinieuw
-        // nieuwe topscore? (alleen hoger: gelijk hoeft niet op de schijf)
-        lda score + 2
-        cmp hi + 2
-        bcc geenhi
-        bne nieuwhi
-        lda score + 1
-        cmp hi + 1
-        bcc geenhi
-        bne nieuwhi
-        lda score
-        cmp hi
-        bcc geenhi
-        beq geenhi
-nieuwhi:
-        lda score
-        sta hi
-        lda score + 1
-        sta hi + 1
-        lda score + 2
-        sta hi + 2
-        inc hinieuw
-geenhi: jsr hud_getallen
+        // een plek in de vijf beste? (alleen hoger: gelijk hoeft niet op de schijf)
+        jsr top_plaats
+        jsr hud_getallen
         ldx #BER_OVER
         jsr hud_bericht
         ldx #MZ_GAMEOVER
         jsr muziek_start
-        lda #250 - VOORUIT
-        jsr wacht_n
-        lda hinieuw                        // straks bewaren: de motor alvast aan en de kop op het spoor
-        beq wacht                          // van LUMEN HI (plek 9; nog onbekend: de directory, ook goed)
-        ldx #8
-        jsr schijf_vooruit
-wacht:  lda #VOORUIT
+        lda #250
         jsr wacht_n
         jsr muziek_stop
         lda hinieuw
         beq naar_titel
+        jsr naam_invoer                    // de naam bij de nieuwe plek
+        ldx #AANTAL_LEVELS                 // straks bewaren: de motor alvast aan en de kop op het spoor
+        jsr schijf_vooruit                 // van LUMEN HI (nog onbekend: de directory, ook goed)
+        lda #VOORUIT
+        jsr wacht_n
         jsr hi_bewaren                     // op de schijf ("SAVING HI-SCORE")
         inc hinieuw                        // 2: bewaren gedaan (de testdriver wacht hierop)
 naar_titel:
         jmp titel
 }
-hinieuw: .byte 0                           // 1 = nieuwe topscore, 2 = en geprobeerd te bewaren
+hinieuw: .byte 0                           // 1 = een plek in de lijst, 2 = en geprobeerd te bewaren
 
 laad_level: {
         lda level
@@ -565,6 +570,7 @@ laad_level: {
 #import "src/prisma.asm"
 #import "src/geluid.asm"
 #import "src/data.asm"
+#import "src/toplijst.asm"
 #import "src/schijf.asm"
 #if DIAG
 #import "src/diag.asm"
@@ -574,6 +580,7 @@ laad_level: {
 titeldata: .import binary "data/lumen/titel.lz"
 sprdata:   .import binary "data/lumen/sprites.bin"
 lettertype: .import binary "data/lumen/font.bin"   // schermcode $00-$3f, rechtop (1 = letter)
+programma_eind:
 
 .errorif * > LAADBUF, "programma loopt de laadbuffer in"
 .errorif lettertype - sprdata > $300, "spritevormen passen niet in de drie pagina's die start kopieert"

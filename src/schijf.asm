@@ -260,7 +260,16 @@ welsnel:
         lda #0
         sta overloop
         sta slecht
-sector: lda #BUS_KLAAR
+        sta sectoren
+sector: inc sectoren                       // nooit eindeloos: een kapotte overdracht kan elke keer een
+        lda sectoren                       // volgend spoor lijken te geven (bijv. bus vast op 'klaar')
+        cmp #MAXSECTOREN
+        bcc nietteveel
+        lda #1                             // voortaan de KERNAL, en dit bestand geeft het op
+        sta geensnel
+        jmp terug
+nietteveel:
+        lda #BUS_KLAAR
         ldx #6                             // ruim: motor, zoeken, leesfouten opnieuw proberen
         jsr wacht_bus
         bcc gereed
@@ -373,6 +382,8 @@ eerste:   .byte 0
 einde:    .byte 0
 overloop: .byte 0
 slecht:   .byte 0                          // sectoren waarvan de controlebyte niet klopte
+sectoren: .byte 0                          // tot nu toe ontvangen (de tabel telt mee)
+.label MAXSECTOREN = [[KLEURKOPIE - LAADBUF] >> 8] + 8   // ruim meer dan een level kan zijn
 somdrive: .byte 0
 ddbewaar: .byte 0
 drive_bekend: .byte 0                      // 1 = onze drivecode staat nog in de 1541
@@ -1230,17 +1241,22 @@ meldeind:  .byte $ff
 hitekst:   .text "SAVING HI-SCORE "
            .byte $ff
 .errorif * - hitekst != meldeind + 1 - meldtekst, "de meldingen zijn even lang (MELDKOL)"
-hudbewaar: .fill 80, 0
+.label hudbewaar = $9300                   // 80 bytes vrij RAM (zie src/kaart.asm)
 
-// ---- de topscore op de schijf ------------------------------------------------------------------
-// Het bestand "LUMEN HI" (PRG, laadadres $5000) is 6 bytes: "LH", de topscore (3 bytes BCD, laag eerst)
-// en een controlebyte. Op een nieuwe schijf staat het er niet: dan is de topscore 0.
+// ---- de vijf beste scores op de schijf -----------------------------------------------------------
+// Het bestand "LUMEN HI" (PRG, laadadres $5000) is 33 bytes: "LT", de toplijst (src/toplijst.asm: vijf
+// scores van 3 bytes BCD, laag eerst, en vijf namen van 3 schermcodes) en een controlebyte. Op een nieuwe
+// schijf staat het er niet: dan is de lijst leeg. Een bestand van v0.3.0 en eerder (6 bytes: "LH", de
+// topscore, controlebyte) wordt de bovenste plek, met naam "..."; de volgende keer bewaren wordt het een
+// nieuw bestand (de sector past niet meer: ter plekke overschrijven kan dan niet).
 // Met de snellader: de drivecode vindt het bij het opstarten in de directory (plek 13 van ts_tabel), het
 // spel leest het als "bestand 9" en bewaart door die ene sector ter plekke te overschrijven. Zonder
 // snellader (geen 1541, virtuele drive): lezen en bewaren met de KERNAL.
-.const HIMERK1 = $4c                       // "LH" in PETSCII
-.const HIMERK2 = $48
-.const HILEN   = 6                         // zonder het laadadres
+.const HIMERK1 = $4c                       // "LT" in PETSCII
+.const HIMERK2 = $54
+.const HIOUD   = $48                       // "LH": het oude bestand met alleen de topscore
+.const HILEN   = 3 + 6 * TOP               // zonder het laadadres
+.const HIOUDLEN = 6
 .const HIPLEK  = D_HIPLEK                  // LUMEN HI in ts_tabel
 
 // Bij het opstarten, na schijf_voorbereiden (interrupts uit, $01 = $35): de topscore van de schijf.
@@ -1259,17 +1275,21 @@ hi_laden: {
         jsr snel_laden
         cmp #0
         bne kernal
-        lda zp_dst                         // precies HILEN bytes?
-        cmp #<[LAADBUF + HILEN]
+        lda zp_dst + 1                     // hooguit HILEN bytes (hi_neem kijkt of het precies klopt)
+        cmp #>LAADBUF
         bne klaar
-        lda zp_dst + 1
-        cmp #>[LAADBUF + HILEN]
-        bne klaar
-        ldx #HILEN - 1
-kopie:  lda LAADBUF, x
-        sta hibuf + 2, x
+        lda zp_dst
+        sec
+        sbc #<LAADBUF
+        sta hi_len
+        cmp #HILEN + 1
+        bcs klaar
+        tax
+        beq klaar
+kopie:  lda LAADBUF - 1, x
+        sta hibuf + 1, x
         dex
-        bpl kopie
+        bne kopie
         inc hi_hoe                         // 1 = met de snellader
         jsr hi_neem
         jmp klaar
@@ -1315,22 +1335,57 @@ op:     jsr UNTLK
         lda #$e0                           // CLOSE kanaal 0
         jsr hi_kanaal
         lda hi_i
-        cmp #2 + HILEN
-        bne status
+        sec
+        sbc #2
+        sta hi_len
         jsr hi_neem
-status: jmp lees_status
+        jmp lees_status
 weg:    jmp UNLSN
 }
 
-// hibuf + 2.. is een goed record: dan is dat de topscore
+// hibuf + 2.. (hi_len bytes) is een goed record: dan is dat de toplijst. Een oud record ("LH", alleen de
+// topscore) wordt de bovenste plek.
 hi_neem: {
-        jsr hi_controle
+        lda hibuf + 2
+        cmp #HIMERK1
+        bne uit
+        lda hibuf + 3
+        cmp #HIOUD
+        beq oud
+        cmp #HIMERK2
+        bne uit
+        lda hi_len
+        cmp #HILEN
+        bne uit
+        ldx #6 * TOP
+        jsr hi_som
+        cmp hibuf + 4 + 6 * TOP
+        bne uit
+        ldx #3 * TOP - 1                   // de scores: echte BCD
+        jsr hi_bcd
+        bcs uit
+        ldx #6 * TOP - 1
+lijst:  lda hibuf + 4, x
+        sta toplijst, x
+        dex
+        bpl lijst
+        jmp zet_hi
+oud:    lda hi_len
+        cmp #HIOUDLEN
+        bne uit
+        ldx #3
+        jsr hi_som
+        cmp hibuf + 7
+        bne uit
+        ldx #2
+        jsr hi_bcd
         bcs uit
         ldx #2
 over:   lda hibuf + 4, x
-        sta hi, x
+        sta tl_score, x
         dex
         bpl over
+        jmp zet_hi
 uit:    rts
 }
 
@@ -1344,17 +1399,19 @@ hi_bewaren: {
         ldx #<hitekst
         ldy #>hitekst
         jsr schijf_begin
-        lda #HIMERK1                       // het record: "LH", topscore, controle
+        jsr waakhond_aan
+        lda #HIMERK1                       // het record: "LT", de toplijst, controle
         sta hibuf + 2
         lda #HIMERK2
         sta hibuf + 3
-        ldx #2
-rec:    lda hi, x
+        ldx #6 * TOP - 1
+rec:    lda toplijst, x
         sta hibuf + 4, x
         dex
         bpl rec
+        ldx #6 * TOP
         jsr hi_som
-        sta hibuf + 7
+        sta hibuf + 4 + 6 * TOP
         ldx #HILEN - 1                     // en in LAADBUF: SAVE schrijft dat adres als laadadres, en
 kopie:  lda hibuf + 2, x                   // de drivecode leest alleen bestanden die daar horen
         sta LAADBUF, x
@@ -1407,7 +1464,57 @@ weggooien:
         lda #0                             // de snellader weer in de 1541 en de tabel opnieuw: nu met
         sta naam + 1                       // de plek van LUMEN HI (zonder snellader gebeurt er niets)
         jsr snel_laden
-klaar:  jmp schijf_eind
+klaar:  jsr waakhond_uit
+        jmp schijf_eind
+}
+
+// De waakhond: bewaren mag niet eindeloos duren. Antwoordt de 1541 niet meer, dan wacht de KERNAL
+// eeuwig (zonder tijdslimiet) tot hij de bus vrijgeeft: dan bleef "SAVING HI-SCORE" staan. CIA 2 telt
+// 255 keer 65536 cycli (~17 s; bewaren duurt hooguit ~9 s) en geeft dan een NMI. Met de KERNAL aan
+// ($01 = $36) gaat die via $0318 naar waakhond_af: bus los, geen bewaren, door naar de titel.
+waakhond_aan: {
+        lda #<waakhond_af
+        sta $0318
+        lda #>waakhond_af
+        sta $0319
+        lda #$ff
+        sta $dd04
+        sta $dd05
+        sta $dd06
+        lda #0
+        sta $dd07
+        lda #$11                           // timer A: doorlopend, opnieuw geladen
+        sta $dd0e
+        lda #$51                           // timer B telt de onderlopen van A
+        sta $dd0f
+        lda $dd0d                          // oude vlaggen wissen: timer B liep na de vorige keer door, en
+        lda #$82                           // een vlag die al staat geeft meteen een NMI. NMI bij timer B
+        sta $dd0d
+        rts
+}
+waakhond_uit: {
+        lda #$7f
+        sta $dd0d
+        lda $dd0d
+        rts
+}
+waakhond_af: {
+        pha
+        lda $dd0d                          // de RESTORE-toets (geen timer): gewoon door
+        bmi af
+        pla
+        rti
+af:     ldx #$ff
+        txs
+        lda $dd00                          // ATN, CLK en DATA los
+        and #%11000111
+        sta $dd00
+        lda #3
+        sta hi_weg                         // 3 = opgegeven
+        jsr waakhond_uit
+        jsr schijf_eind
+        inc hinieuw
+        jmp titel
 }
 
 // Z = 1: hifout is "00"
@@ -1421,7 +1528,7 @@ uit:    rts
 }
 
 // LUMEN HI ter plekke overschrijven: de sector (spoor/sector uit ts_tabel) in een buffer van de 1541
-// lezen (U1), nakijken of het echt ons bestand is (één sector: 00 09, laadadres $5000, "LH"), het record
+// lezen (U1), nakijken of het echt ons bestand is (één sector: 00 24, laadadres $5000, "LT"), het record
 // erin (B-P naar byte 4) en de sector terugschrijven (U2). Geen BAM of directory, dus snel; en wie intussen
 // een andere diskette in de drive deed, krijgt daar niets op overschreven.
 // C = 1: niet ons bestand (dan de gewone weg); C = 0: geschreven, het antwoord van de 1541 in hifout.
@@ -1488,8 +1595,8 @@ niet:   jsr dicht
 dicht:  lda #$e2                           // CLOSE kanaal 2
         jmp hi_kanaal
 }
-// zo begint de sector van LUMEN HI: geen volgende sector, laatste byte 9, laadadres $5000, "LH"
-hikop:  .byte $00, $09, <LAADBUF, >LAADBUF, HIMERK1, HIMERK2
+// zo begint de sector van LUMEN HI: geen volgende sector, laatste byte 3 + HILEN, laadadres $5000, "LT"
+hikop:  .byte $00, 3 + HILEN, <LAADBUF, >LAADBUF, HIMERK1, HIMERK2
 
 // LISTEN, SECOND A, UNLSN (bijvoorbeeld een kanaal sluiten)
 hi_kanaal: {
@@ -1560,38 +1667,26 @@ een:    pla
         jmp CIOUT
 }
 
-// C = 0: hibuf (na het laadadres) is een goed record
-hi_controle: {
-        lda hibuf + 2
-        cmp #HIMERK1
-        bne fout
-        lda hibuf + 3
-        cmp #HIMERK2
-        bne fout
-        jsr hi_som
-        cmp hibuf + 7
-        bne fout
-        ldx #2                             // en echte BCD: elke nibble 0-9
-bcd:    lda hibuf + 4, x
+// C = 0: hibuf + 4 .. + 4 + X is echte BCD (elke nibble 0-9)
+hi_bcd: {
+lus:    lda hibuf + 4, x
         cmp #$a0
         bcs fout
         and #$0f
         cmp #10
         bcs fout
         dex
-        bpl bcd
+        bpl lus
         clc
-        rts
-fout:   sec
-        rts
+fout:   rts
 }
 
-// A = de controlebyte van de topscore in hibuf + 4..6
+// A = de controlebyte van de X bytes vanaf hibuf + 4: $5a EOR elke byte
 hi_som: {
         lda #$5a
-        eor hibuf + 4
-        eor hibuf + 5
-        eor hibuf + 6
+lus:    eor hibuf + 3, x
+        dex
+        bne lus
         rts
 }
 
@@ -1649,6 +1744,7 @@ hibp4:  .text "B-P 2 4"
 .errorif * - hicmd > 255, "hicmd past niet in X"
 hibuf:  .fill 2 + HILEN, 0                 // laadadres + record
 hi_i:   .byte 0
+hi_len: .byte 0                            // lengte van het gelezen record (zonder laadadres)
 hifout: .byte 0, 0                         // de eerste twee tekens van het foutkanaal (PETSCII)
 hi_hoe: .byte 0                            // opstarten: 0 = niets te lezen, 1 = met de snellader, 2 = de KERNAL
-hi_weg: .byte 0                            // bewaren: 1 = ter plekke, 2 = weggooien + SAVE
+hi_weg: .byte 0                            // bewaren: 1 = ter plekke, 2 = weggooien + SAVE, 3 = opgegeven

@@ -10,6 +10,7 @@
 //   $8100-$8fff  het veld: 46 rijen x 80 cellen, met een rij BEZET erboven en eronder
 //   $9000        BEZET: de buur rechtsonder van cel (79, 45), voor is_rand
 //   $9100-$92ff  stapel van de vloedvulling: rijen, kolommen (STAPELMAX zaadjes)
+//   $9300-$934f  de HUD-regels zolang er een melding staat (hudbewaar, src/schijf.asm)
 //   $a000-$bcbf  het beeld van dit level (bitmap, 23 tekenrijen) — onder de BASIC-ROM
 //   $c000-$c3e7  scherm: rij 0-22 = bitmapkleuren, rij 23-24 = tekstregels (HUD)
 //   $c3f8-$c3ff  spritepointers
@@ -120,6 +121,8 @@
 .const BER_OVER    = 3
 .const BER_PAUZE   = 4
 .const AANTAL_TEKSTEN = 9
+.const TOP         = 5        // de vijf beste scores (src/toplijst.asm)
+.const TOP_PAGINAS = 3        // op de titel: twee plekken per pagina, de vijfde alleen
 
 // kleuren
 .const ZWART = 0

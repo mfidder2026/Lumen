@@ -981,11 +981,45 @@ def c1541(d64, *args):
     return subprocess.run([str(C1541), str(d64), *args], capture_output=True, text=True).stdout
 
 
-def hirecord(score):
-    """het bestand "LUMEN HI" zonder laadadres: "LH", de score (BCD, laag eerst), controle"""
+TEKENS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ.- "            # src/toplijst.asm: de tekens voor een naam
+
+
+def bcd3(score):
     t = f"{score:06d}"
-    h = [int(t[4:6], 16), int(t[2:4], 16), int(t[0:2], 16)]
+    return [int(t[4:6], 16), int(t[2:4], 16), int(t[0:2], 16)]
+
+
+def scherm(naam):
+    """schermcodes van een naam (A = 1, punt, streep, spatie)"""
+    return [ord(c) - 64 if "A" <= c <= "Z" else ord(c) for c in naam]
+
+
+def toplijst(lijst):
+    """de 30 bytes van src/toplijst.asm: vijf scores (BCD, laag eerst), dan vijf namen; leeg = 0 en "..." """
+    lijst = list(lijst) + [(0, "...")] * (5 - len(lijst))
+    return bytes(sum((bcd3(s) for s, _ in lijst), []) + sum((scherm(n) for _, n in lijst), []))
+
+
+def hirecord(lijst):
+    """het bestand "LUMEN HI" zonder laadadres: "LT", de toplijst, controle"""
+    t = toplijst(lijst)
+    som = 0x5A
+    for b in t:
+        som ^= b
+    return bytes([0x4C, 0x54]) + t + bytes([som])
+
+
+def hirecord_oud(score):
+    """het bestand van v0.3.0 en eerder: "LH", de score (BCD, laag eerst), controle"""
+    h = bcd3(score)
     return bytes([0x4C, 0x48] + h + [0x5A ^ h[0] ^ h[1] ^ h[2]])
+
+
+def lijst_in(spel):
+    """de toplijst zoals hij in het geheugen staat (30 bytes)"""
+    a = spel.sym["toplijst"]
+    d = c64run.dump_bytes(spel.mon.run([f"m {a:04x} {a + 29:04x}"]))
+    return bytes(d.get(a + i, 0) for i in range(30))
 
 
 def hi_bestand(d64, uit):
@@ -1009,9 +1043,29 @@ def hifout(spel):
     return bytes([d.get(a, 0), d.get(a + 1, 0)]).decode("latin-1")
 
 
-def game_over_met(spel, score):
-    """een spel beginnen, de score zetten en met het laatste leven de lont laten branden; wacht tot het
-    spel na game over (en het bewaren van de topscore) weer op de titel staat"""
+def naam_kiezen(spel, naam, foto=False):
+    """de naam invoeren zoals een speler: de eerste letter met omhoog (twee stappen) of omlaag, de rest
+    klaarzetten in tl_keus (de naam van de vorige keer), en drie keer vuur"""
+    k = [TEKENS.index(c) for c in naam]
+    begin = (k[0] - 2) % len(TEKENS)                    # twee keer omhoog naar de eerste letter
+    spel.zet("tl_keus", begin, k[1], k[2])
+    for _ in range(2):
+        spel.houd(OP, 3)
+        spel.houd(NIETS, 3)
+    spel.houd(NEER, 3)                                  # en een keer omlaag en weer omhoog
+    spel.houd(NIETS, 3)
+    spel.houd(OP, 3)
+    spel.houd(NIETS, 20)
+    if foto:
+        spel.foto("naam-kiezen")
+    for _ in range(3):
+        spel.houd(VUUR, 3)
+        spel.houd(NIETS, 3)
+
+
+def game_over_met(spel, score, naam="ABC", foto=False):
+    """een spel beginnen, de score zetten en met het laatste leven de lont laten branden; de naam kiezen en
+    wachten tot het spel na game over (en het bewaren van de lijst) weer op de titel staat"""
     start_level(spel)
     spel.houd(NIETS, 130)
     spel.zet("jag_aan", 0)
@@ -1021,17 +1075,32 @@ def game_over_met(spel, score):
     spel.zet("levens", 1)
     spel.houd(VUUR | OP, 2 * 5)                             # snijden en dan stilstaan
     spel.invoer(NIETS)
+    spel.zet("tl_stil", 0, 0)
     nieuw = tot(spel, "hinieuw", 1, 30)
+    if nieuw:                                           # 250 beelden GAME OVER, dan de naam: tl_stil loopt op
+        t0 = time.time()
+        vorige, klaar = None, False
+        while time.time() - t0 < 60:
+            t = spel.lees("tl_stil", "tl_pos")
+            if t["tl_pos"] == 0 and vorige is not None and 0 < vorige < t["tl_stil"] < 200:
+                klaar = True
+                break
+            vorige = t["tl_stil"]
+            time.sleep(0.2)
+        print(f"   (naam kiezen {'na' if klaar else 'NIET gezien na'} {time.time() - t0:.1f} s: {t})")
+        naam_kiezen(spel, naam, foto)
     # 250 beelden "game over", dan het bewaren (IRQ uit, de melding); hinieuw = 2 als het gedaan is.
     # Niet op de klok wachten: VICE met de echte 1541 loopt soms trager dan echt.
     gezien = False
     t0 = time.time()
-    while nieuw and spel.lees("hinieuw")["hinieuw"] != 2 and time.time() - t0 < 90:
+    while nieuw and spel.lees("hinieuw")["hinieuw"] != 2 and time.time() - t0 < 240:
         if not gezien and not irq_aan(spel):
             gezien = True
             time.sleep(0.3)
             spel.foto("topscore-bewaren")
         time.sleep(0.05)
+    if nieuw:
+        print(f"   (bewaren klaar na {time.time() - t0:.1f} s)")
     spel.beelden(20)
     return nieuw and spel.lees("hinieuw")["hinieuw"] == 2, gezien
 
@@ -1073,13 +1142,16 @@ def topscore(uit):
                 time.sleep(1)
         raise RuntimeError("VICE start niet")
 
-    def bewaard(wat, score, weg, st_verwacht="00"):
-        nieuw, gezien = game_over_met(spel, score)
+    def bewaard(wat, score, naam, lijst, weg, st_verwacht="00"):
+        nieuw, gezien = game_over_met(spel, score, naam, foto=not controles[1:])
         t = spel.lees("hi", "hi_weg", "drive_bekend")
         st = hifout(spel)
         plek = ts_tabel(spel)[HIPLEK:HIPLEK + 2]
-        ok = nieuw and (t["hi"], t["hi_weg"], st) == (f"{score:06d}", weg, st_verwacht)
-        check(wat, ok, f"{t}, 1541 '{st}', plek 13 {plek}, melding gezien {gezien}")
+        mem = lijst_in(spel)
+        ok = nieuw and (t["hi"], t["hi_weg"], st) == (f"{lijst[0][0]:06d}", weg, st_verwacht) and \
+            mem == toplijst(lijst)
+        check(wat, ok, f"{t}, 1541 '{st}', plek 13 {plek}, melding gezien {gezien}" +
+              ("" if mem == toplijst(lijst) else f", lijst {mem.hex(' ')}"))
         return t, plek
 
     try:
@@ -1091,18 +1163,31 @@ def topscore(uit):
                       f"hi {hi}, gelezen {hoe}, plek 13 {plek}")
             else:
                 check("1. nieuwe schijf", (hi, hoe, st) == ("000000", 2, "62"), f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
-            t, plek = bewaard("   12340 bewaard (weggooien + SAVE)", 12340, 2)
+            lijst = [(12340, "ABC")]
+            t, plek = bewaard("   12340 ABC bewaard (weggooien + SAVE)", 12340, "ABC", lijst, 2)
             if echt:
                 check("   daarna de tabel opnieuw", plek[0] != 0 and t["drive_bekend"] == 1, f"plek 13 {plek}")
-            t, plek = bewaard("   23450 bewaard" + (" (ter plekke)" if echt else ""), 23450, 1 if echt else 2)
+            lijst = [(23450, "DEF")] + lijst
+            t, plek = bewaard("   23450 DEF bewaard" + (" (ter plekke)" if echt else ""), 23450, "DEF", lijst,
+                              1 if echt else 2)
             data = None
+            lijst = [(34560, "G.H")] + lijst
             if echt:
                 l1 = ts_tabel(spel)[0:2]
                 spel.zet("ts_tabel", *ts_tabel(spel)[:HIPLEK], *l1)   # plek 13 -> de eerste sector van LA
-                t, plek = bewaard("   34560: plek 13 wijst naar LA, dus weggooien + SAVE", 34560, 2)
+                t, plek = bewaard("   34560 G.H: plek 13 wijst naar LA, dus weggooien + SAVE", 34560, "G.H",
+                                  lijst, 2)
                 check("   en plek 13 weer goed", plek[0] != 0 and plek != l1, f"L1 {l1}, plek 13 {plek}")
             else:
-                t, plek = bewaard("   34560 bewaard", 34560, 2)
+                t, plek = bewaard("   34560 G.H bewaard", 34560, "G.H", lijst, 2)
+            lijst = lijst[:2] + [(20000, "J-K")] + lijst[2:]
+            t, plek = bewaard("   20000 J-K: derde plek" + (" (ter plekke)" if echt else ""), 20000, "J-K", lijst,
+                              1 if echt else 2)
+            for s, n in [(500, "AAA"), (600, "BBB")]:     # vol: 500 valt er bij 600 weer af
+                lijst = sorted(lijst + [(s, n)], key=lambda e: -e[0])[:5]
+                bewaard(f"   {s} {n}", s, n, lijst, 1 if echt else 2)
+            nieuw, _ = game_over_met(spel, 400)
+            check("   400: geen plek", not nieuw and lijst_in(spel) == toplijst(lijst))
             start_level(spel)
             check("   level 1 daarna", geladen(spel, 1))
             spel.houd(NIETS, 100)
@@ -1110,35 +1195,50 @@ def topscore(uit):
         finally:
             spel.stop()
         data = hi_bestand(d64, uit)
-        check("   het bestand", data == hirecord(34560), f"{data.hex(' ') if data else data}")
+        check("   het bestand", data == hirecord(lijst), f"{data.hex(' ') if data else data}")
 
         spel, hi, hoe, st = opstarten()
         try:
-            spel.foto("topscore-titel")
-            check("2. opnieuw opgestart", (hi, hoe) == ("034560", hoe_lezen), f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
+            for _ in range(3):                         # de titel: eerst de lijst, twee plekken per pagina
+                spel.foto("topscore-titel")
+                spel.beelden(150)
+            check("2. opnieuw opgestart", (hi, hoe) == ("034560", hoe_lezen) and lijst_in(spel) == toplijst(lijst),
+                  f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
         finally:
             spel.stop()
 
-        kapot = bytearray(hirecord(54321))
+        kapot = bytearray(hirecord([(54321, "XYZ")]))
         kapot[-1] ^= 1
         hi_schrijf(d64, uit, bytes(kapot))
         spel, hi, hoe, st = opstarten()
         try:
-            check("3. kapot bestand", (hi, hoe) == ("000000", hoe_lezen), f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
+            check("3. kapot bestand", (hi, hoe) == ("000000", hoe_lezen) and lijst_in(spel) == toplijst([]),
+                  f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
         finally:
             spel.stop()
 
-        hi_schrijf(d64, uit, hirecord(500))
+        hi_schrijf(d64, uit, hirecord_oud(7890))
+        spel, hi, hoe, st = opstarten()
+        try:
+            check("   oud bestand (LH, v0.3.0)", (hi, hoe) == ("007890", hoe_lezen) and
+                  lijst_in(spel) == toplijst([(7890, "...")]), f"hi {hi}, gelezen {hoe}, 1541 '{st}'")
+            bewaard("   en bewaren (weggooien + SAVE: past niet ter plekke)", 9000, "NEW",
+                    [(9000, "NEW"), (7890, "...")], 2)
+        finally:
+            spel.stop()
+
+        hi_schrijf(d64, uit, hirecord([(500, "MNO")]))
         d64.chmod(0o444)
         spel, hi, hoe, st = opstarten()
         try:
-            t, plek = bewaard("4. beveiligde schijf", 1000, 1 if echt else 2, "26")
+            t, plek = bewaard("4. beveiligde schijf", 1000, "PQR", [(1000, "PQR"), (500, "MNO")], 1 if echt else 2,
+                              "26")
             check("   bij het opstarten", hi == "000500", f"hi {hi}, gelezen {hoe}")
         finally:
             spel.stop()
         d64.chmod(0o644)
         data = hi_bestand(d64, uit)
-        check("   bestand onveranderd", data == hirecord(500), f"{data.hex(' ') if data else data}")
+        check("   bestand onveranderd", data == hirecord([(500, "MNO")]), f"{data.hex(' ') if data else data}")
     finally:
         d64.chmod(0o644)
         d64.unlink(missing_ok=True)
